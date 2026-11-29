@@ -23,6 +23,7 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
   const leadIds = [];
   const customerNames = [];
   const sessionHashes = [];
+  let crossModuleNotificationId = null;
   const unique = `LOCAL-LEADS-TEST-${Date.now()}`;
   let managerUserId;
   let managerOriginalAvatar;
@@ -137,6 +138,40 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(assigned.assignments.length, 1);
     const salesAssignmentId = assigned.currentAssignmentId;
 
+    const appointmentDate = new Date(`${policy.todayInKolkata()}T00:00:00Z`);
+    appointmentDate.setUTCDate(appointmentDate.getUTCDate() + 1);
+    const scheduleDate = appointmentDate.toISOString().slice(0, 10);
+    const scheduled = await managerApi(`/api/leads/${pending.id}/schedules`, {
+      method: "POST", body: { action: "call", date: scheduleDate, time: "10:30", note: "Temporary schedule integration test." }, mutation: true,
+    });
+    const scheduledItem = scheduled.schedules.find((item) => item.status === "pending");
+    assert.ok(scheduledItem, "manager schedule persists and is returned in the lead response");
+    assert.equal(scheduled.lead.status, "Follow-up", "scheduling does not change overall lead status");
+    const scheduleList = await managerApi(`/api/leads/schedules?bucket=all&search=${encodeURIComponent(unique)}`);
+    assert.equal(scheduleList.total, 1, "scheduled list filters and returns the appointment");
+    const employeeSchedules = await salesApi(`/api/leads/${pending.id}/schedules`, { assignmentId: salesAssignmentId });
+    assert.equal(employeeSchedules[0].id, scheduledItem.id, "current employee can read their own assignment schedule");
+    const outcomeResult = await salesApi(`/api/leads/${pending.id}/schedules/${scheduledItem.id}/outcome`, {
+      method: "POST", body: { outcome: "Temporary schedule outcome integration test." }, assignmentId: salesAssignmentId, mutation: true,
+    });
+    assert.equal(outcomeResult.lead.status, "Follow-up", "recording a schedule outcome does not complete the lead");
+    const pendingScheduleReview = await managerApi(`/api/leads/${pending.id}`);
+    const outcomeEvent = pendingScheduleReview.schedules[0].events.find((item) => item.type === "outcome");
+    assert.ok(outcomeEvent && !outcomeEvent.acknowledged, "employee outcome awaits explicit manager acknowledgement");
+    const acknowledged = await managerApi(`/api/leads/${pending.id}/schedule-events/${outcomeEvent.id}/acknowledge`, { method: "POST", mutation: true });
+    assert.equal(acknowledged.schedules[0].pendingReviewCount, 0, "manager acknowledgement resolves only the selected schedule event");
+    const closingScheduleDate = new Date(`${policy.todayInKolkata()}T00:00:00Z`);
+    closingScheduleDate.setUTCDate(closingScheduleDate.getUTCDate() + 2);
+    const closingSchedule = await salesApi(`/api/leads/${pending.id}/schedules`, {
+      method: "POST", body: { action: "follow-up", date: closingScheduleDate.toISOString().slice(0, 10), time: "11:15", note: "Close this pending review on completion." },
+      assignmentId: salesAssignmentId, mutation: true,
+    });
+    const closingEvent = closingSchedule.schedules.flatMap((item) => item.events).find((item) => item.type === "created" && item.note === "Close this pending review on completion.");
+    assert.ok(closingEvent && !closingEvent.acknowledged, "a new employee schedule waits for explicit manager review");
+    assert.equal(closingSchedule.lead.scheduleReviewCount, 1);
+    const needsScheduleReview = await managerApi(`/api/leads?view=Follow-up&needsReviewOnly=true&search=${encodeURIComponent(unique)}`);
+    assert.equal(needsScheduleReview.total, 1, "an open lead with a pending schedule item appears in Needs review");
+
     const filtered = await managerApi(`/api/leads?view=Follow-up&search=${encodeURIComponent(unique)}&assignedTo=${sales.id}&page=1&pageSize=10&sortBy=leadDate&sortDirection=desc`);
     assert.equal(filtered.total, 1);
     assert.equal(filtered.leads[0].id, pending.id);
@@ -178,6 +213,12 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(employeeUpdate.status, "Follow-up", "employee remarks do not change business status");
     assert.equal(employeeUpdate.needsCreatorReview, true);
     assert.equal(employeeUpdate.currentAssignmentId, salesAssignmentId);
+    const pendingEmployeeReview = await managerApi(`/api/leads/${pending.id}`);
+    const submittedActivity = pendingEmployeeReview.activities.find((item) => item.type === "employee_update_submitted");
+    assert.ok(submittedActivity, "employee submission has an explicit review target");
+    await managerApi(`/api/leads/${pending.id}/update-review`, {
+      method: "POST", body: { decision: "acknowledge", expectedVersion: pendingEmployeeReview.version, updateActivityId: Number(String(submittedActivity.id).replace(/^lead-/, "")) }, assignmentId: salesAssignmentId, mutation: true,
+    });
     await expectStatus(salesApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Try to set Final", status: "Final" }, assignmentId: salesAssignmentId, mutation: true }), 400);
     const final = await managerApi(`/api/leads/${pending.id}/status`, { method: "POST", body: { status: "Final", remark: "Customer agreement reviewed by manager." }, mutation: true });
     await expectStatus(salesApi(`/api/leads/${pending.id}/status`, { method: "POST", body: { status: "Cancelled", remark: "Employee cannot cancel." }, mutation: true }), 403);
@@ -228,17 +269,19 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(submitted.assignments[0].workStatus, "submitted");
     const afterOneSubmit = await managerApi(`/api/leads/${pending.id}`);
     assert.equal(afterOneSubmit.assignments.find((item) => item.id === secondWork.id).workStatus, "assigned", "one employee's submission does not change another assignment");
-    const rework = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "rework", remark: "Add a photo of the site." }, mutation: true });
+    const rework = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "rework", remark: "Add a photo of the site.", expectedVersion: afterOneSubmit.version }, mutation: true });
     assert.equal(rework.assignments.find((item) => item.id === firstWork.id).workStatus, "rework_requested");
     assert.equal(rework.assignments.find((item) => item.id === secondWork.id).workStatus, "assigned");
     assert.ok(rework.assignments.find((item) => item.id === firstWork.id).events.some((item) => item.type === "rework_requested"));
     const resubmitted = await executionApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Photo added." }, assignmentId: firstWork.id, mutation: true });
     assert.equal(resubmitted.status, "Working");
-    const approvedFirst = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "approve", remark: "First work approved." }, mutation: true });
+    const firstPendingReview = await managerApi(`/api/leads/${pending.id}`);
+    const approvedFirst = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "approve", remark: "First work approved.", expectedVersion: firstPendingReview.version }, mutation: true });
     assert.equal(approvedFirst.assignments.find((item) => item.id === firstWork.id).workStatus, "approved");
     const secondSubmitted = await nextExecutionApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Second employee report." }, assignmentId: secondWork.id, mutation: true });
     assert.equal(secondSubmitted.assignments[0].workStatus, "submitted");
-    const approvedSecond = await managerApi(`/api/leads/${pending.id}/assignments/${secondWork.id}/review`, { method: "POST", body: { decision: "approve" }, mutation: true });
+    const secondPendingReview = await managerApi(`/api/leads/${pending.id}`);
+    const approvedSecond = await managerApi(`/api/leads/${pending.id}/assignments/${secondWork.id}/review`, { method: "POST", body: { decision: "approve", expectedVersion: secondPendingReview.version }, mutation: true });
     assert.equal(approvedSecond.executionProgress.label, "2 of 2 approved");
 
     const concurrentAssignments = await Promise.allSettled([
@@ -275,7 +318,8 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.ok((await salesApi("/api/leads/mine/history")).some((item) => item.assignment.id === salesAssignmentId), "the earlier Sales period remains in My History while a new period is active");
     const replacementSubmitted = await salesApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Customer sign-off confirmed." }, assignmentId: replacementWork.id, mutation: true });
     assert.equal(replacementSubmitted.status, "Working");
-    await managerApi(`/api/leads/${pending.id}/assignments/${replacementWork.id}/review`, { method: "POST", body: { decision: "approve" }, mutation: true });
+    const replacementPendingReview = await managerApi(`/api/leads/${pending.id}`);
+    await managerApi(`/api/leads/${pending.id}/assignments/${replacementWork.id}/review`, { method: "POST", body: { decision: "approve", expectedVersion: replacementPendingReview.version }, mutation: true });
     const unresolved = await managerApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Too early." }, mutation: true, expectedStatus: 409 });
     assert.equal(unresolved.code, "ASSIGNMENTS_UNRESOLVED");
     const endedThird = await managerApi(`/api/leads/${pending.id}/assignments/${thirdWork.id}/end`, { method: "POST", body: { reason: "No longer needed after scope change." }, mutation: true });
@@ -284,9 +328,25 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(endedThirdHistory.isHistoricalAssignment, true);
     assert.equal(endedThirdHistory.assignment.id, thirdWork.id);
     assert.equal(endedThird.executionProgress.label, "2 of 2 approved");
+    const [workReviewNotice] = await connection.query(
+      "INSERT INTO notifications (user_id, type, title, message, reference_id, link) VALUES (?, 'lead_work_returned', 'Test work review', 'Must remain unread after schedule closure.', ?, ?)",
+      [manager.id, pending.id, `/leads/${pending.id}`]
+    );
 
     const completed = await managerApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Temporary integration work completed." }, mutation: true });
     assert.equal(completed.status, "Completed");
+    const closedScheduleEvent = completed.schedules.flatMap((item) => item.events).find((item) => item.id === closingEvent.id);
+    assert.equal(closedScheduleEvent.reviewCloseReason, "lead_completed", "lead completion closes the pending schedule item with an explicit resolution reason");
+    assert.ok(closedScheduleEvent.reviewClosedAt, "schedule resolution time is retained");
+    assert.equal(closedScheduleEvent.acknowledged, false, "system closure is not falsely attributed as a manager acknowledgement");
+    assert.equal(completed.scheduleReviewCount, 0, "the completed lead header receives no stale schedule review count");
+    assert.equal(completed.schedules.find((item) => item.id === closingSchedule.schedules[0].id).pendingReviewCount, 0);
+    const completedNeedsReview = await managerApi(`/api/leads?view=Completed&needsReviewOnly=true&search=${encodeURIComponent(unique)}`);
+    assert.equal(completedNeedsReview.total, 0, "a completed lead no longer appears in actionable schedule review filtering");
+    const [[unreadScheduleNotices]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE reference_id = ? AND is_read = 0 AND type IN ('lead_schedule_changed','lead_schedule_cancelled','lead_schedule_review')", [pending.id]);
+    assert.equal(Number(unreadScheduleNotices.count), 0, "completion resolves only the lead's schedule notifications");
+    const [[unreadWorkNotice]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE id = ? AND is_read = 0", [workReviewNotice.insertId]);
+    assert.equal(Number(unreadWorkNotice.count), 1, "completion leaves unrelated work review notifications unchanged");
     const completedAssignmentHistory = await nextExecutionApi(`/api/leads/${pending.id}/history/${secondWork.id}`);
     assert.equal(completedAssignmentHistory.assignment.outcome, "Approved", "assignment outcome is separate from overall completion");
     assert.equal(completedAssignmentHistory.overallLeadStatus, "Completed");
@@ -311,9 +371,9 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     const [notifications] = await connection.query(
       "SELECT user_id, type, link FROM notifications WHERE reference_id = ? AND type LIKE 'lead_%' ORDER BY id", [pending.id]
     );
-    assert.ok(notifications.some((item) => Number(item.user_id) === Number(sales.id) && item.type === "lead_assigned" && item.link === `/employee-leads/${pending.id}`));
-    assert.ok(notifications.some((item) => Number(item.user_id) === Number(manager.id) && item.type === "lead_manager_review" && item.link === `/leads/${pending.id}`));
-    assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[0].id) && item.type === "lead_execution_assigned" && item.link === `/employee-leads/${pending.id}`));
+    assert.ok(notifications.some((item) => Number(item.user_id) === Number(sales.id) && item.type === "lead_assigned" && item.link === `/employee-leads/${pending.id}?assignmentId=${salesAssignmentId}`));
+    assert.ok(notifications.some((item) => Number(item.user_id) === Number(manager.id) && item.type === "lead_manager_review" && item.link === `/leads/${pending.id}?reviewAssignmentId=${salesAssignmentId}`));
+    assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[0].id) && item.type === "lead_execution_assigned" && item.link === `/employee-leads/${pending.id}?assignmentId=${firstWork.id}`));
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[1].id) && item.type === "lead_execution_assigned"));
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[2].id) && item.type === "lead_execution_assigned"));
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(sales.id) && item.type === "lead_execution_assigned"));
@@ -350,6 +410,41 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(workCancelledResult.finalizedAt, workCancelledFinal.finalizedAt);
     assert.equal(workCancelledResult.assignments.at(-1).endedAt !== null, true);
     await expectStatus(executionApi(`/api/leads/${workingCancelledLead.id}/update-submission`, { method: "POST", body: { remark: "Former execution assignee." }, assignmentId: workCancelled.currentAssignmentId, mutation: true }), 409);
+
+    // A task notification may share the same numeric reference_id; deletion
+    // must remove only the verified lead notification types.
+    const [crossModuleNotice] = await connection.query(
+      "INSERT INTO notifications (user_id, type, title, message, reference_id, link) VALUES (?, 'task_assigned', 'Test task notice', 'Must survive lead deletion.', ?, '/tasks')",
+      [manager.id, pending.id]
+    );
+    crossModuleNotificationId = crossModuleNotice.insertId;
+    await expectStatus(salesApi(`/api/leads/${pending.id}`, { method: "DELETE", mutation: true }), 403);
+    assert.equal((await managerApi(`/api/leads/${pending.id}`)).id, pending.id, "unauthorized delete attempts leave the lead available");
+    const deleted = await managerApi(`/api/leads/${pending.id}`, { method: "DELETE", mutation: true });
+    assert.equal(deleted.message, "Lead permanently deleted.");
+    await expectStatus(managerApi(`/api/leads/${pending.id}`), 404);
+    for (const table of ["lead_activities", "lead_assignment_events", "lead_assignments", "lead_sales_followups", "lead_sales_followup_events"]) {
+      const [[remaining]] = await connection.query(`SELECT COUNT(*) AS count FROM ${table} WHERE lead_id = ?`, [pending.id]);
+      assert.equal(Number(remaining.count), 0, `${table} rows are removed with their lead`);
+    }
+    const [[remainingLeadNotices]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE reference_id = ? AND type IN ('lead_assigned','lead_assignment_ended','lead_completed','lead_execution_assigned','lead_finalized','lead_manager_review','lead_schedule_cancelled','lead_schedule_changed','lead_schedule_review','lead_update_returned','lead_update_reviewed','lead_work_approved','lead_work_returned')", [pending.id]);
+    assert.equal(Number(remainingLeadNotices.count), 0, "lead notifications and their read state are removed");
+    const [[preservedTaskNotice]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE id = ? AND reference_id = ?", [crossModuleNotificationId, pending.id]);
+    assert.equal(Number(preservedTaskNotice.count), 1, "a task notification with the same reference_id remains untouched");
+
+    customerNames.push(`${unique}-DELETE-RACE`);
+    const raceLead = await managerApi("/api/leads", { method: "POST", body: { ...createBody, customerName: `${unique}-DELETE-RACE`, assignedToId: String(sales.id) }, mutation: true, expectedStatus: 201 });
+    leadIds.push(raceLead.id);
+    const racingScheduleDate = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const [raceDelete, raceSchedule] = await Promise.allSettled([
+      managerApi(`/api/leads/${raceLead.id}`, { method: "DELETE", mutation: true }),
+      salesApi(`/api/leads/${raceLead.id}/schedules`, { method: "POST", body: { action: "call", date: racingScheduleDate, time: "10:30", note: "Concurrent deletion test." }, assignmentId: raceLead.currentAssignmentId, mutation: true }),
+    ]);
+    assert.equal(raceDelete.status, "fulfilled", "the manager deletion wins or waits for the serialized schedule transaction");
+    if (raceSchedule.status === "rejected") assert.match(raceSchedule.reason.message, /returned 404/, "a schedule write that follows deletion is rejected as unavailable");
+    const [[raceLeadRows]] = await connection.query("SELECT COUNT(*) AS count FROM leads WHERE id = ?", [raceLead.id]);
+    const [[raceScheduleRows]] = await connection.query("SELECT COUNT(*) AS count FROM lead_sales_followups WHERE lead_id = ?", [raceLead.id]);
+    assert.equal(Number(raceLeadRows.count) + Number(raceScheduleRows.count), 0, "a concurrent schedule cannot leave an orphan after deletion");
   } finally {
     if (managerUserId && managerOriginalAvatar !== undefined) await connection.query("UPDATE users SET avatar_preset_id = ? WHERE id = ?", [managerOriginalAvatar, managerUserId]);
     if (server) {
@@ -364,7 +459,10 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
       );
       for (const row of rows) if (!leadIds.some((id) => Number(id) === Number(row.id))) leadIds.push(row.id);
     }
+    if (crossModuleNotificationId) await connection.query("DELETE FROM notifications WHERE id = ?", [crossModuleNotificationId]);
     for (const leadId of leadIds) {
+      await connection.query("DELETE FROM lead_sales_followup_events WHERE lead_id = ?", [leadId]);
+      await connection.query("DELETE FROM lead_sales_followups WHERE lead_id = ?", [leadId]);
       await connection.query("DELETE FROM notifications WHERE reference_id = ? AND type LIKE 'lead_%'", [leadId]);
       await connection.query("DELETE FROM lead_assignment_events WHERE lead_id = ?", [leadId]);
       await connection.query("DELETE FROM lead_activities WHERE lead_id = ?", [leadId]);
@@ -382,7 +480,9 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
       const [[remainingAssignmentEvents]] = await connection.query(`SELECT COUNT(*) AS count FROM lead_assignment_events WHERE lead_id IN (${placeholders})`, leadIds);
       const [[remainingAssignments]] = await connection.query(`SELECT COUNT(*) AS count FROM lead_assignments WHERE lead_id IN (${placeholders})`, leadIds);
       const [[remainingNotifications]] = await connection.query(`SELECT COUNT(*) AS count FROM notifications WHERE reference_id IN (${placeholders}) AND type LIKE ?`, [...leadIds, "lead_%"]);
-      assert.equal(Number(remainingActivities.count) + Number(remainingAssignmentEvents.count) + Number(remainingAssignments.count) + Number(remainingNotifications.count), 0, "temporary lead and assignment history and notifications must be removed");
+      const [[remainingSchedules]] = await connection.query(`SELECT COUNT(*) AS count FROM lead_sales_followups WHERE lead_id IN (${placeholders})`, leadIds);
+      const [[remainingScheduleEvents]] = await connection.query(`SELECT COUNT(*) AS count FROM lead_sales_followup_events WHERE lead_id IN (${placeholders})`, leadIds);
+      assert.equal(Number(remainingActivities.count) + Number(remainingAssignmentEvents.count) + Number(remainingAssignments.count) + Number(remainingNotifications.count) + Number(remainingSchedules.count) + Number(remainingScheduleEvents.count), 0, "temporary lead, assignment, schedule history, and notifications must be removed");
     }
     await connection.end();
     await db.promise().end();

@@ -50,11 +50,8 @@ const getDashboardStats = async () => {
     };
 };
 
-const getRecentAttendance = async (limit = 5) => {
-    const safeLimit = Math.min(
-        20,
-        Math.max(1, Number(limit) || 5)
-    );
+const getRecentAttendance = async (limit = 5, maxLimit = 20) => {
+    const safeLimit = limit === null ? null : Math.min(maxLimit, Math.max(1, Number(limit) || 5));
     const today = getIndiaToday();
 
     const [attendance] = await db.promise().query(
@@ -76,9 +73,8 @@ const getRecentAttendance = async (limit = 5) => {
          LEFT JOIN users AS marker
             ON marker.id = attendance.marked_by
          WHERE attendance.attendance_date = ?
-         ORDER BY attendance.updated_at DESC, attendance.id DESC
-         LIMIT ?`,
-        [today, safeLimit]
+         ORDER BY attendance.updated_at DESC, attendance.id DESC${safeLimit === null ? "" : " LIMIT ?"}`,
+        safeLimit === null ? [today] : [today, safeLimit]
     );
 
     return attendance;

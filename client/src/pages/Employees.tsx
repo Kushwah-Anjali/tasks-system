@@ -8,11 +8,13 @@ import {
     useMemo,
     useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import type { SortingState } from "@tanstack/react-table";
 
 import DashboardLayout from "../components/layout/DashboardLayout";
 import EmployeeFilters from "../components/employees/EmployeeFilters";
 import EmployeeTable from "../components/employees/EmployeeTable";
+import ExportExcelButton from "../components/ui/ExportExcelButton";
 import AppModal from "../components/ui/AppModal";
 
 import {
@@ -38,7 +40,6 @@ type EmployeeModalMode =
 
 export default function Employees() {
     const user = getCurrentUser();
-    const location = useLocation();
     const navigate = useNavigate();
 
     const [employees, setEmployees] =
@@ -50,10 +51,6 @@ export default function Employees() {
     const [errorMessage, setErrorMessage] =
         useState("");
 
-    const [successMessage, setSuccessMessage] = useState(() => {
-        const state = location.state as { successMessage?: string } | null;
-        return state?.successMessage || "";
-    });
 
     const [
         updatingPermissionUserId,
@@ -69,6 +66,7 @@ export default function Employees() {
     const [status, setStatus] = useState<
         EmployeeStatus | ""
     >("");
+    const [employeeSorting, setEmployeeSorting] = useState<SortingState>([{ id: "employee", desc: false }]);
 
     const [
         selectedEmployee,
@@ -86,13 +84,6 @@ export default function Employees() {
     const [modalError, setModalError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const submitting = useRef(false);
-
-    useEffect(() => {
-        const state = location.state as { successMessage?: string } | null;
-        if (state?.successMessage) {
-            navigate(location.pathname, { replace: true, state: null });
-        }
-    }, [location.pathname, location.state, navigate]);
 
     useEffect(() => {
         getDepartments().then(setDepartmentOptions).catch(() => {
@@ -204,7 +195,6 @@ export default function Employees() {
                 );
 
                 setErrorMessage("");
-                setSuccessMessage("");
 
                 await updateAttendancePermission(
                     employee.id,
@@ -225,11 +215,6 @@ export default function Employees() {
                         )
                 );
 
-                setSuccessMessage(
-                    canManageAttendance
-                        ? `${employee.fullName} can now manage attendance.`
-                        : `Attendance management access removed from ${employee.fullName}.`
-                );
             } catch {
                 setErrorMessage(
                     `Unable to update attendance access for ${employee.fullName}.`
@@ -245,7 +230,6 @@ export default function Employees() {
         setSelectedEmployee(employee);
         setModalMode(mode);
         setModalError("");
-        setSuccessMessage("");
         setForm({
             fullName: employee.fullName, email: employee.email, phone: employee.phone,
             registrationNumber: employee.registrationNumber, departmentId: employee.departmentId,
@@ -275,13 +259,11 @@ export default function Employees() {
                 const updated = await updateEmployee(userId, form);
                 setEmployees(current => current.map(employee => employee.id === userId
                     ? { ...updated, canManageAttendance: employee.canManageAttendance } : employee));
-                setSuccessMessage("Employee updated successfully.");
             } else if (modalMode === "deactivate") {
                 const updated = await deactivateEmployee(userId);
                 setEmployees(current => current.map(employee => employee.id === userId
                     ? { ...updated, canManageAttendance: employee.canManageAttendance }
                     : employee));
-                setSuccessMessage("Employee deactivated successfully.");
             }
             setModalMode(null);
             setSelectedEmployee(null);
@@ -311,12 +293,6 @@ export default function Employees() {
                 </p>
             </div>
 
-            {successMessage ? (
-                <div className="mb-5 rounded-xl border border-green-100 bg-green-50 px-4 py-3 text-sm font-medium text-[#16A34A]">
-                    {successMessage}
-                </div>
-            ) : null}
-
             {errorMessage ? (
                 <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
                     {errorMessage}
@@ -340,6 +316,7 @@ export default function Employees() {
                         handleClearFilters
                     }
                     onAddEmployee={() => navigate("/employees/new")}
+                    exportControl={<ExportExcelButton endpoint="/employees/export" params={{ search, department, status, sortBy: employeeSorting[0]?.id || "employee", sortDirection: employeeSorting[0]?.desc ? "desc" : "asc" }} disabled={filteredEmployees.length === 0} />}
                 />
 
                 <EmployeeTable
@@ -347,6 +324,7 @@ export default function Employees() {
                         filteredEmployees
                     }
                     isLoading={isLoading}
+                    onSortingChange={setEmployeeSorting}
                     updatingPermissionUserId={
                         updatingPermissionUserId
                     }

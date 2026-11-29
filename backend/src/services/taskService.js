@@ -547,7 +547,8 @@ const createTask = async (
 // =====================================
 
 const getMyTasks = async (
-    userId
+    userId,
+    limit = null
 ) => {
     const [tasks] =
         await db.promise().query(
@@ -585,11 +586,10 @@ const getMyTasks = async (
 
             ORDER BY
                 tasks.due_date ASC,
-                tasks.id DESC
+                tasks.id DESC${limit === null ? "" : " LIMIT ?"}
             `,
             [
-                userId,
-                userId,
+                ...(limit === null ? [userId, userId] : [userId, userId, limit]),
             ]
         );
 
@@ -602,7 +602,8 @@ const getMyTasks = async (
 // =====================================
 
 const getCreatedByMe = async (
-    userId
+    userId,
+    limit = null
 ) => {
     const [tasks] =
         await db.promise().query(
@@ -638,9 +639,9 @@ const getCreatedByMe = async (
 
             ORDER BY
                 tasks.due_date ASC,
-                tasks.id DESC
+                tasks.id DESC${limit === null ? "" : " LIMIT ?"}
             `,
-            [userId]
+            limit === null ? [userId] : [userId, limit]
         );
 
     return tasks.map(toTaskResponse);
@@ -676,6 +677,12 @@ const getTaskAssignees =
 
         return teamMembers;
     };
+
+const getTaskAssigneeName = async (userId) => {
+    if (!Number.isSafeInteger(Number(userId)) || Number(userId) <= 0) return null;
+    const [rows] = await db.promise().query("SELECT full_name FROM users WHERE id = ? AND role IN ('manager', 'employee') LIMIT 1", [Number(userId)]);
+    return rows[0]?.full_name || null;
+};
 
 
 // =====================================
@@ -2225,6 +2232,7 @@ module.exports = {
     getMyTasks,
     getCreatedByMe,
     getTaskAssignees,
+    getTaskAssigneeName,
 
     acceptTask,
     rejectTask,

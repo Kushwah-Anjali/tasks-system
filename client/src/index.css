@@ -44,6 +44,8 @@
 .app-modal textarea { line-height: 1.65; min-height: 7rem; }
 .app-modal :is(input, select, textarea) { font-size: 1rem; }
 .app-modal button:not([aria-label]) { min-height: 2.625rem; }
+.swal2-container.swal2-top-end { padding: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)); pointer-events: none; }
+.swal2-container.swal2-top-end .swal2-popup.app-toast { pointer-events: auto; max-width: min(25rem, calc(100vw - 1.5rem)); }
 .app-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #e2e8f0; }
 .app-info-grid > div { min-width: 0; padding: 1.25rem 1.5rem; background: white; }
 .app-info-grid dt { display: flex; align-items: center; gap: .5rem; margin-bottom: .65rem; font-size: .875rem; font-weight: 500; color: #64748b; }

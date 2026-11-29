@@ -15,6 +15,7 @@ import type {
 import AttendanceLateControl from "./AttendanceLateControl";
 import AttendanceRow from "./AttendanceRow";
 import AttendanceStatusButtons from "./AttendanceStatusButtons";
+import { useMemo, useState } from "react";
 
 interface AttendanceTableProps {
     employees: AttendanceEmployee[];
@@ -36,6 +37,9 @@ interface AttendanceTableProps {
     ) => void;
     onSave: (employee: AttendanceEmployee) => void;
     onViewHistory: (employee: AttendanceEmployee) => void;
+    sortBy: "employee" | "department" | "designation" | "status" | "late";
+    sortDirection: "asc" | "desc";
+    onSortChange: (column: "employee" | "department" | "designation" | "status" | "late", direction: "asc" | "desc") => void;
 }
 
 const getInitials = (name: string): string =>
@@ -92,7 +96,25 @@ export default function AttendanceTable({
     onLateTimeChange,
     onSave,
     onViewHistory,
+    sortBy,
+    sortDirection,
+    onSortChange,
 }: AttendanceTableProps) {
+    const [pageIndex, setPageIndex] = useState(0);
+    const [pageSize, setPageSize] = useState<10 | 25 | 50>(10);
+    const sortedEmployees = useMemo(() => [...employees].sort((left, right) => {
+        const leftEntry = entries[left.employeeId]; const rightEntry = entries[right.employeeId];
+        const result = sortBy === "status" ? (() => {
+            const statusOrder: Record<string, number> = { not_marked: 0, present: 1, half_day: 2, absent: 3 };
+            return (statusOrder[leftEntry?.status || "not_marked"] ?? 0) - (statusOrder[rightEntry?.status || "not_marked"] ?? 0);
+        })() : sortBy === "late" ? Number(leftEntry?.isLate || false) - Number(rightEntry?.isLate || false) : String(sortBy === "employee" ? left.fullName : left[sortBy]).localeCompare(String(sortBy === "employee" ? right.fullName : right[sortBy]), undefined, { sensitivity: "base", numeric: true });
+        return (sortDirection === "desc" ? -result : result) || left.employeeId - right.employeeId;
+    }), [employees, entries, sortBy, sortDirection]);
+    const pageCount = Math.max(1, Math.ceil(sortedEmployees.length / pageSize));
+    const activePage = Math.min(pageIndex, pageCount - 1);
+    const visibleEmployees = sortedEmployees.slice(activePage * pageSize, (activePage + 1) * pageSize);
+    const toggleSort = (column: typeof sortBy) => { onSortChange(column, sortBy === column && sortDirection === "asc" ? "desc" : "asc"); setPageIndex(0); };
+    const header = (column: typeof sortBy, label: string) => <button type="button" onClick={() => toggleSort(column)} aria-label={`Sort by ${label}`} className="text-left">{label}{sortBy === column ? sortDirection === "desc" ? " ↓" : " ↑" : ""}</button>;
     return (
         <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
             <div className="hidden overflow-x-auto lg:block">
@@ -100,18 +122,15 @@ export default function AttendanceTable({
                     <thead>
                         <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]">
                             {[
-                                "Employee",
-                                "Department",
-                                "Designation",
-                                "Status",
-                                "Late",
-                                "Actions",
-                            ].map((heading) => (
+                                ["employee", "Employee"], ["department", "Department"], ["designation", "Designation"], ["status", "Status"], ["late", "Late"], [null, "Actions"],
+                            ].map(([key, heading]) => (
                                 <th
-                                    key={heading}
+                                    key={heading as string}
+                                    scope="col"
+                                    aria-sort={key ? sortBy === key ? sortDirection === "desc" ? "descending" : "ascending" : "none" : undefined}
                                     className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-[#64748B]"
                                 >
-                                    {heading}
+                                    {key ? header(key as typeof sortBy, heading as string) : heading}
                                 </th>
                             ))}
                         </tr>
@@ -137,7 +156,7 @@ export default function AttendanceTable({
                                 </td>
                             </tr>
                         ) : (
-                            employees.map((employee) => (
+                            visibleEmployees.map((employee) => (
                                 <AttendanceRow
                                     key={employee.employeeId}
                                     employee={employee}
@@ -197,7 +216,7 @@ export default function AttendanceTable({
                         </p>
                     </div>
                 ) : (
-                    employees.map((employee) => {
+                    visibleEmployees.map((employee) => {
                         const entry =
                             entries[employee.employeeId];
                         const status =
@@ -378,6 +397,7 @@ export default function AttendanceTable({
                     })
                 )}
             </div>
+            {!isLoading && employees.length > 0 && <div className="flex flex-col gap-3 border-t border-[#E2E8F0] px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"><div className="flex flex-wrap items-center gap-3"><label className="flex items-center gap-2 text-slate-600">Rows per page<select aria-label="Rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value) as 10 | 25 | 50); setPageIndex(0); }} className="rounded-md border border-slate-300 bg-white px-2 py-1">{[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><span className="text-slate-600">Showing {activePage * pageSize + 1}–{Math.min((activePage + 1) * pageSize, employees.length)} of {employees.length}</span></div><div className="flex items-center justify-between gap-2 sm:justify-end"><button type="button" disabled={activePage <= 0} onClick={() => setPageIndex(activePage - 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-50">Previous</button><span className="whitespace-nowrap">Page {activePage + 1} of {pageCount}</span><button type="button" disabled={activePage + 1 >= pageCount} onClick={() => setPageIndex(activePage + 1)} className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:opacity-50">Next</button></div></div>}
         </div>
     );
 }

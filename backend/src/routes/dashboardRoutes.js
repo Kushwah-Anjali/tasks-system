@@ -1,6 +1,7 @@
 const express = require("express");
 
 const dashboardController = require("../controllers/dashboardController");
+const exportController = require("../controllers/exportController");
 const authMiddleware = require("../middleware/authMiddleware");
 const managerMiddleware = require("../middleware/managerMiddleware");
 
@@ -19,5 +20,7 @@ router.get(
     managerMiddleware,
     dashboardController.getRecentAttendance
 );
+
+router.get("/recent-attendance/export", authMiddleware, managerMiddleware, exportController.exportTodayAttendance);
 
 module.exports = router;

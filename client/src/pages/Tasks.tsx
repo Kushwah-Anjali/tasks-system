@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isAxiosError } from "axios";
-import Swal from "sweetalert2";
 import { Plus } from "lucide-react";
 import type { SortingState } from "@tanstack/react-table";
 
@@ -8,6 +7,7 @@ import DashboardLayout from "../components/layout/DashboardLayout";
 import CreateTaskModal from "../components/tasks/CreateTaskModal";
 import TaskFilters from "../components/tasks/TaskFilters";
 import TaskTable from "../components/tasks/TaskTable";
+import ExportExcelButton from "../components/ui/ExportExcelButton";
 import TaskWorkspaceModal, { type TaskModalMode } from "../components/tasks/TaskWorkspaceModal";
 import {
     acceptTask,
@@ -223,18 +223,12 @@ export default function Tasks() {
             setMessage({ type: "error", text: "Task was saved, but the list could not refresh. It will update shortly." });
         }
         if (refreshed) setMessage(undefined);
-        await Swal.fire({
-            title: editingTask ? "Task updated" : "Task created",
-            text: editingTask ? "Task changes were saved." : "Task was created successfully.",
-            icon: "success",
-            confirmButtonColor: "#2563EB",
-        });
     };
 
-    const refreshAfterAction = async (successText: string) => {
+    const refreshAfterAction = async () => {
         try {
             await refreshCurrentPage();
-            setMessage({ type: "success", text: successText });
+            setMessage(undefined);
         } catch {
             setMessage({ type: "error", text: "The task changed, but the list could not refresh. It will update shortly." });
         }
@@ -244,7 +238,7 @@ export default function Tasks() {
         try {
             setAcceptingTaskId(task.id);
             await acceptTask(task.id);
-            await refreshAfterAction(`You accepted “${task.title}”.`);
+            await refreshAfterAction();
         } catch (error: unknown) {
             setMessage({
                 type: "error",
@@ -349,6 +343,7 @@ export default function Tasks() {
                     onAssignedToChange={(value) => { setAssignedTo(value); resetPage(); }}
                     isLoadingAssignees={isLoadingAssignees}
                     onClearFilters={handleClearFilters}
+                    exportControl={<ExportExcelButton endpoint="/tasks/export" params={requestQuery} disabled={totalCount === 0} />}
                 />
 
                 {isLoading ? (
@@ -390,10 +385,10 @@ export default function Tasks() {
                 assignees={assignees}
                 currentUserId={user.id}
                 onClose={() => { setWorkspaceMode(null); setWorkspaceTask(null); }}
-                onSuccess={(text) => {
+            onSuccess={() => {
                     setWorkspaceMode(null);
                     setWorkspaceTask(null);
-                    void refreshAfterAction(text);
+                    void refreshAfterAction();
                 }}
             /> : null}
         </DashboardLayout>

@@ -7,6 +7,9 @@ import type { EmployeeAssignmentHistory } from "../types/lead";
 import { getCurrentUser, getInitials } from "../utils/authStorage";
 import { formatLeadDate, formatLeadTimestamp } from "../utils/leadDates";
 
+const elapsedLabel = (days: number | null) => days === null ? "Not recorded" : days === 0 ? "Today" : `${days} days`;
+const timestampLabel = (value: string | null) => value ? formatLeadTimestamp(value) : "Not recorded";
+
 export default function EmployeeAssignmentHistory() {
   const { leadId = "", assignmentId = "" } = useParams();
   const user = getCurrentUser();
@@ -21,7 +24,7 @@ export default function EmployeeAssignmentHistory() {
     setLoading(true); setError("");
     getMyAssignmentHistory(leadId, Number(assignmentId))
       .then((result) => { if (active) setHistory(result); })
-      .catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "This assignment history is unavailable."); })
+      .catch((cause: unknown) => { if (active) { const status = typeof cause === "object" && cause !== null && "response" in cause ? (cause as { response?: { status?: number } }).response?.status : undefined; setError(status === 404 ? "This lead is no longer available." : cause instanceof Error ? cause.message : "This assignment history is unavailable."); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [leadId, assignmentId]);
@@ -38,13 +41,23 @@ export default function EmployeeAssignmentHistory() {
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs font-semibold uppercase text-slate-500">Assignment outcome</p><p className="mt-1 font-semibold text-slate-900">{history.assignment.outcome}</p></div>
             <div className="rounded-lg bg-blue-50 p-3"><p className="text-xs font-semibold uppercase text-blue-700">Overall lead status</p><p className="mt-1 font-semibold text-slate-900">{history.overallLeadStatus}</p></div>
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs font-semibold uppercase text-slate-500">Elapsed time to submit</p><p className="mt-1 font-semibold text-slate-900">{elapsedLabel(history.assignment.assignmentElapsedDays)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs font-semibold uppercase text-slate-500">Review waiting</p><p className="mt-1 font-semibold text-slate-900">{elapsedLabel(history.assignment.reviewWaitingDays)}</p></div>
           </div>
+          <p className="mt-3 text-xs text-slate-500">Elapsed calendar days in Asia/Kolkata; these are not labor hours.</p>
         </header>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="assignment-period-title">
           <h2 id="assignment-period-title" className="font-bold text-slate-900">Assignment period</h2>
-          <dl className="mt-3 grid gap-4 sm:grid-cols-2"><div><dt className="text-xs text-slate-500">Assigned</dt><dd className="mt-1 text-sm font-medium">{formatLeadTimestamp(history.assignment.startedAt)}</dd></div><div><dt className="text-xs text-slate-500">Ended</dt><dd className="mt-1 text-sm font-medium">{formatLeadTimestamp(history.assignment.endedAt)}</dd></div><div className="sm:col-span-2"><dt className="text-xs text-slate-500">Instructions</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">{history.assignment.instruction || "Not recorded"}</dd></div>{history.assignment.endedReason && <div className="sm:col-span-2"><dt className="text-xs text-slate-500">End reason</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">{history.assignment.endedReason}</dd></div>}</dl>
+          <dl className="mt-3 grid gap-4 sm:grid-cols-2"><div><dt className="text-xs text-slate-500">Assigned</dt><dd className="mt-1 text-sm font-medium">{timestampLabel(history.assignment.startedAt)}</dd></div><div><dt className="text-xs text-slate-500">Submitted</dt><dd className="mt-1 text-sm font-medium">{timestampLabel(history.assignment.submittedAt)}</dd></div><div><dt className="text-xs text-slate-500">Ended</dt><dd className="mt-1 text-sm font-medium">{timestampLabel(history.assignment.endedAt)}</dd></div><div><dt className="text-xs text-slate-500">Review outcome</dt><dd className="mt-1 text-sm font-medium">{history.assignment.reviewOutcome || "Not recorded"}</dd></div><div className="sm:col-span-2"><dt className="text-xs text-slate-500">Instructions</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">{history.assignment.instruction || "Not recorded"}</dd></div>{history.assignment.endedReason && <div className="sm:col-span-2"><dt className="text-xs text-slate-500">End reason</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">{history.assignment.endedReason}</dd></div>}</dl>
         </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="round-history-title">
+          <h2 id="round-history-title" className="font-bold text-slate-900">Assignment and rework rounds</h2>
+          {history.assignment.rounds.length ? <ol className="mt-3 space-y-3">{history.assignment.rounds.map((round) => <li key={round.round} className="rounded-lg bg-slate-50 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold text-slate-900">Round {round.round} · {round.reviewOutcome}</h3><span className="text-xs text-slate-600">Time to submit: {elapsedLabel(round.assignmentDays)} · Review waiting: {elapsedLabel(round.reviewWaitingDays)}</span></div><dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2"><div><dt className="text-slate-500">Assigned / rework requested</dt><dd className="mt-0.5 text-slate-800">{timestampLabel(round.assignedAt)}</dd></div><div><dt className="text-slate-500">Submitted</dt><dd className="mt-0.5 text-slate-800">{timestampLabel(round.submittedAt)}</dd></div><div><dt className="text-slate-500">Decision</dt><dd className="mt-0.5 text-slate-800">{timestampLabel(round.reviewAt)}</dd></div>{round.reviewedBy && <div><dt className="text-slate-500">Reviewed by</dt><dd className="mt-0.5 text-slate-800">{round.reviewedBy}</dd></div>}</dl>{round.submission && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">Your submission: {round.submission}</p>}{round.feedback && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">Manager feedback: {round.feedback}</p>}</li>)}</ol> : <p className="mt-2 text-sm text-slate-500">No submission rounds are recorded for this assignment.</p>}
+        </section>
+
+        {history.assignment.schedules.length > 0 && <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="sales-schedule-history-title"><h2 id="sales-schedule-history-title" className="font-bold text-slate-900">Sales appointment history</h2><ol className="mt-3 space-y-3">{history.assignment.schedules.map((schedule) => <li key={schedule.id} className="rounded-lg bg-slate-50 p-3"><p className="text-sm font-semibold capitalize text-slate-900">{schedule.action} · {formatLeadDate(schedule.date)}{schedule.time ? ` at ${schedule.time}` : ""} · {schedule.status}</p>{schedule.note && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700">Note: {schedule.note}</p>}{schedule.events.map((event) => <p key={event.id} className="mt-2 whitespace-pre-wrap break-words text-xs text-slate-600">{event.label} · {event.actorName} · {formatLeadTimestamp(event.createdAt)}{event.reason ? ` · Reason: ${event.reason}` : ""}{event.outcome ? ` · Outcome: ${event.outcome}` : ""}</p>)}</li>)}</ol></section>}
 
         <section className="rounded-xl border border-slate-200 bg-white p-5" aria-labelledby="submitted-remarks-title">
           <h2 id="submitted-remarks-title" className="font-bold text-slate-900">Your submitted remarks</h2>

@@ -21,6 +21,7 @@ import Leads from "./pages/Leads";
 import LeadDetails from "./pages/LeadDetails";
 import EmployeeLeads from "./pages/EmployeeLeads";
 import EmployeeLeadDetails from "./pages/EmployeeLeadDetails";
+import ScheduledLeads from "./pages/ScheduledLeads";
 import EmployeeAssignmentHistory from "./pages/EmployeeAssignmentHistory";
 
 import { getCurrentUser } from "./utils/authStorage";
@@ -136,6 +137,7 @@ export default function App() {
             />
 
             <Route path="/leads" element={<ProtectedRoute allowedRole="manager"><Leads /></ProtectedRoute>} />
+            <Route path="/leads/scheduled" element={<ProtectedRoute allowedRole="manager"><ScheduledLeads /></ProtectedRoute>} />
             <Route path="/leads/:leadId" element={<ProtectedRoute allowedRole="manager"><LeadDetails /></ProtectedRoute>} />
 
             <Route
@@ -166,6 +168,7 @@ export default function App() {
                 }
             />
             <Route path="/employee-leads" element={<ProtectedRoute allowedRole="employee"><EmployeeLeads /></ProtectedRoute>} />
+            <Route path="/employee-leads/scheduled" element={<ProtectedRoute allowedRole="employee"><ScheduledLeads /></ProtectedRoute>} />
             <Route path="/employee-leads/:leadId" element={<ProtectedRoute allowedRole="employee"><EmployeeLeadDetails /></ProtectedRoute>} />
             <Route path="/employee-leads/:leadId/history/:assignmentId" element={<ProtectedRoute allowedRole="employee"><EmployeeAssignmentHistory /></ProtectedRoute>} />
 

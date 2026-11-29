@@ -11,6 +11,8 @@ const managerMiddleware =
     require("../middleware/managerMiddleware");
 const taskUserMiddleware =
     require("../middleware/taskUserMiddleware");
+const roleMiddleware = require("../middleware/roleMiddleware");
+const exportController = require("../controllers/exportController");
 
 const router =
     express.Router();
@@ -61,6 +63,8 @@ router.get(
     taskController.getCreatedByMe
 );
 
+router.get("/my/export", authMiddleware, roleMiddleware("employee"), exportController.exportEmployeeTasks);
+
 
 // =====================================
 // Manager - View All Tasks
@@ -72,6 +76,8 @@ router.get(
     managerMiddleware,
     taskController.getAllTasks
 );
+
+router.get("/export", authMiddleware, managerMiddleware, exportController.exportTasks);
 
 
 // =====================================

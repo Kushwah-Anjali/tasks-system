@@ -91,8 +91,17 @@ const markAttendance = async ({
  * LEFT JOIN is important:
  * employees without attendance will still appear.
  */
-const getDailyAttendance = async (attendanceDate) => {
+const getDailyAttendance = async (attendanceDate, limit = null, sortBy = "employee", sortDirection = "asc") => {
     const connection = db.promise();
+    const sortColumns = {
+        employee: "users.full_name",
+        department: "departments.name",
+        designation: "employees.designation",
+        // Stable status order: Not marked, Present, Half Day, Absent.
+        status: "FIELD(COALESCE(attendance.status, 'not_marked'), 'not_marked', 'present', 'half_day', 'absent')",
+        late: "COALESCE(attendance.is_late, 0)",
+    };
+    if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(sortDirection)) throw Object.assign(new Error("Unsupported attendance sort option."), { statusCode: 400 });
 
    const [employees] = await connection.query(
     `SELECT
@@ -128,8 +137,8 @@ const getDailyAttendance = async (attendanceDate) => {
 
      WHERE users.is_active = 1
 
-     ORDER BY users.full_name ASC`,
-    [attendanceDate]
+     ORDER BY (${sortColumns[sortBy]} IS NULL) ASC, ${sortColumns[sortBy]} ${sortDirection.toUpperCase()}, employees.id ASC${limit === null ? "" : " LIMIT ?"}`,
+    limit === null ? [attendanceDate] : [attendanceDate, limit]
 );
 
     return employees;
@@ -142,7 +151,8 @@ const getDailyAttendance = async (attendanceDate) => {
 const getEmployeeAttendance = async (
     employeeId,
     year,
-    month
+    month,
+    limit = null
 ) => {
     const connection = db.promise();
 
@@ -166,8 +176,8 @@ const getEmployeeAttendance = async (
            AND YEAR(attendance.attendance_date) = ?
            AND MONTH(attendance.attendance_date) = ?
 
-         ORDER BY attendance.attendance_date DESC`,
-        [employeeId, year, month]
+         ORDER BY attendance.attendance_date DESC${limit === null ? "" : " LIMIT ?"}`,
+        limit === null ? [employeeId, year, month] : [employeeId, year, month, limit]
     );
 
     return attendance;

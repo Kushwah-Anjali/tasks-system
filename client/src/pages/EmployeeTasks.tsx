@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayout";
+import ExportExcelButton from "../components/ui/ExportExcelButton";
 
 import TaskWorkspaceModal, {
     type TaskModalMode,
@@ -172,11 +173,6 @@ export default function EmployeeTasks() {
     ] =
         useState("");
 
-    const [
-        successMessage,
-        setSuccessMessage,
-    ] =
-        useState("");
 
 
     // =====================================
@@ -236,7 +232,7 @@ export default function EmployeeTasks() {
 
 
     useEffect(() => {
-        void loadTasks();
+        queueMicrotask(() => void loadTasks());
     }, [loadTasks]);
 
 
@@ -279,13 +275,7 @@ export default function EmployeeTasks() {
     // Refresh After Changes
     // =====================================
 
-    const handleSuccess = (
-        message: string
-    ) => {
-        setSuccessMessage(
-            message
-        );
-
+    const handleSuccess = () => {
         setErrorMessage(
             ""
         );
@@ -315,16 +305,9 @@ export default function EmployeeTasks() {
                     ""
                 );
 
-                setSuccessMessage(
-                    ""
-                );
 
                 await acceptTask(
                     task.id
-                );
-
-                setSuccessMessage(
-                    `You accepted "${task.title}".`
                 );
 
                 await loadTasks();
@@ -397,17 +380,6 @@ export default function EmployeeTasks() {
             </div>
 
 
-            {/* Success */}
-
-            {successMessage ? (
-                <div className="mb-5 rounded-xl border border-green-100 bg-green-50 px-4 py-3 text-sm font-medium text-green-700">
-                    {
-                        successMessage
-                    }
-                </div>
-            ) : null}
-
-
             {/* Error */}
 
             {errorMessage ? (
@@ -466,6 +438,10 @@ export default function EmployeeTasks() {
                         )
                     </Tab>
 
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                    <ExportExcelButton endpoint="/tasks/my/export" params={{ tab: activeTab }} disabled={isLoading || tasks.length === 0} />
                 </div>
 
 

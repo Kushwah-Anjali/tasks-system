@@ -30,11 +30,26 @@ export interface LeadActivity {
   text: string;
   metadata: Record<string, unknown> | null;
 }
+export interface LeadScheduleEvent {
+  id: number; type: "created" | "changed" | "outcome" | "cancelled"; label: string; actorId: number; actorName: string;
+  previousDate: string | null; previousTime: string | null; date: string | null; time: string | null;
+  action: string | null; note: string; reason: string; outcome: string; createdAt: string;
+  acknowledged: boolean; acknowledgedAt: string | null; acknowledgedBy: string | null;
+  reviewClosedAt: string | null; reviewCloseReason: string | null;
+}
+export interface LeadSchedule {
+  id: number; leadId: number; assignmentId: number | null; employeeId: number | null; employeeName: string | null;
+  action: "call" | "visit" | "follow-up"; date: string; time: string | null; note: string; status: "pending" | "completed" | "cancelled";
+  version: number; createdBy: string; updatedBy: string; pendingReviewCount: number; events: LeadScheduleEvent[];
+  unreadChangeCount?: number;
+  customerName?: string; phone?: string; leadType?: LeadType | "Not specified";
+}
 export interface LeadAssignment {
   id: number;
   userId: number;
   employeeName: string;
   employeeEmail: string;
+  employeeAvatarPresetId: string | null;
   assignedById: number;
   assignedByName: string;
   departmentId: number;
@@ -50,6 +65,21 @@ export interface LeadAssignment {
   reviewedAt: string | null;
   reviewedBy: string | null;
   reviewInstruction: string | null;
+  assignmentElapsedDays: number | null;
+  reviewWaitingDays: number | null;
+  reviewOutcome: string | null;
+  rounds: {
+    round: number;
+    assignedAt: string | null;
+    submittedAt: string | null;
+    submission: string;
+    assignmentDays: number | null;
+    reviewAt: string | null;
+    reviewWaitingDays: number | null;
+    reviewOutcome: string;
+    reviewedBy: string | null;
+    feedback: string | null;
+  }[];
   events: LeadActivity[];
 }
 export interface EmployeeAssignmentHistory {
@@ -57,6 +87,7 @@ export interface EmployeeAssignmentHistory {
   leadId: number;
   leadReference: string;
   customerName: string;
+  leadType: LeadType | "Not specified";
   leadDate: string;
   overallLeadStatus: LeadStatus;
   assignment: {
@@ -66,10 +97,16 @@ export interface EmployeeAssignmentHistory {
     department: string;
     instruction: string | null;
     startedAt: string;
-    endedAt: string;
+    endedAt: string | null;
     endedReason: string | null;
     workStatus: LeadAssignment["workStatus"];
     outcome: string;
+    submittedAt: string | null;
+    assignmentElapsedDays: number | null;
+    reviewWaitingDays: number | null;
+    reviewOutcome: string | null;
+    schedules: LeadSchedule[];
+    rounds: LeadAssignment["rounds"];
   };
   submittedRemarks: LeadActivity[];
   managerFeedback: LeadActivity[];
@@ -79,6 +116,7 @@ export interface Lead {
   id: string;
   customerName: string;
   phone: string;
+  alternatePhone: string;
   address: string;
   source: LeadSource | null;
   referredBy: string;
@@ -110,6 +148,9 @@ export interface Lead {
   workStartedAt: string | null;
   workReviewPending: boolean;
   workReviewSubmittedAt?: string | null;
+  needsAssignmentReviewCount: number;
+  scheduleReviewCount: number;
+  needsReviewCount: number;
   cancelledAt: string | null;
   completedAt: string | null;
   completedBy: string | null;
@@ -117,6 +158,7 @@ export interface Lead {
   version: number;
   currentAssignmentId: number | null;
   assignments: LeadAssignment[];
+  schedules: LeadSchedule[];
   executionProgress: { total: number; approved: number; unresolved: number; label: string };
   activities: LeadActivity[];
 }
@@ -124,6 +166,7 @@ export interface Lead {
 export interface CreateLeadInput {
   customerName: string;
   phone: string;
+  alternatePhone: string;
   address: string;
   source: LeadSource | null;
   leadType: LeadType;
@@ -140,10 +183,11 @@ export interface LeadListQuery {
   view: LeadView;
   search: string;
   assignedTo: string;
-  needsMyReview: boolean;
+  needsReviewOnly: boolean;
+  leadType: "all" | LeadType;
   page: number;
   pageSize: number;
-  sortBy: "customerName" | "status" | "leadDate" | "nextFollowUp" | "assignedToName";
+  sortBy: "customerName" | "leadType" | "status" | "leadDate" | "nextFollowUp" | "assignedToName" | "ageDays" | "latestRemark";
   sortDirection: "asc" | "desc";
 }
-export interface LeadListResponse { leads: Lead[]; total: number; page: number; pageSize: number; counts: Record<LeadView, number>; }
+export interface LeadListResponse { leads: Lead[]; total: number; page: number; pageSize: number; counts: Record<LeadView, number>; reviewCount: number; }

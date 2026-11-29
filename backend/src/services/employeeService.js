@@ -31,6 +31,26 @@ const getAllEmployees = async () => {
   return employees;
 };
 
+const getEmployeesForExport = async ({ search, department, status, sortBy, direction, limit }) => {
+  const sortColumns = { employee: "u.full_name", registrationNumber: "e.registration_number", department: "d.name", designation: "e.designation", joiningDate: "e.joining_date", status: "CASE WHEN u.is_active = 1 THEN 'Active' ELSE 'Inactive' END" };
+  if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(direction)) throw Object.assign(new Error("Unsupported employee sort option."), { statusCode: 400 });
+  const conditions = ["u.role = 'employee'"];
+  const params = [];
+  if (department) { conditions.push("d.name = ?"); params.push(department); }
+  if (status === "Active") conditions.push("u.is_active = 1");
+  else if (status === "Inactive") conditions.push("u.is_active <> 1");
+  else if (status) throw Object.assign(new Error("Unsupported employee status filter."), { statusCode: 400 });
+  if (search) {
+    const escaped = search.replace(/[!%_]/g, (character) => `!${character}`);
+    conditions.push("(LOWER(u.full_name) LIKE LOWER(?) ESCAPE '!' OR LOWER(u.email) LIKE LOWER(?) ESCAPE '!' OR LOWER(e.registration_number) LIKE LOWER(?) ESCAPE '!')");
+    params.push(`%${escaped}%`, `%${escaped}%`, `%${escaped}%`);
+  }
+  const [rows] = await db.promise().query(`SELECT e.registration_number, e.designation, e.joining_date, u.full_name, u.email, u.phone, u.is_active, u.can_manage_attendance, d.name AS department
+    FROM employees e INNER JOIN users u ON e.user_id = u.id LEFT JOIN departments d ON d.id = e.department_id
+    WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumns[sortBy]} ${direction.toUpperCase()}, u.id ASC LIMIT ?`, [...params, limit]);
+  return rows;
+};
+
 const createEmployee = async (employeeData) => {
   const connection = await db.promise().getConnection();
 
@@ -246,6 +266,7 @@ const deactivateEmployee = async (userId) => {
 
 module.exports = {
   getAllEmployees,
+  getEmployeesForExport,
   createEmployee,
   updateAttendancePermission,
   updateEmployee,

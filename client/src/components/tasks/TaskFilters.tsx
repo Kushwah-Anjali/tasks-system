@@ -3,6 +3,7 @@ import {
     X,
     Search,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { TaskAssignee } from "../../types/task";
 import type { TaskPriorityFilter } from "../../services/taskService";
@@ -21,6 +22,7 @@ interface TaskFiltersProps {
     hideAssignedTo?: boolean;
     isLoadingAssignees?: boolean;
     onClearFilters: () => void;
+    exportControl?: ReactNode;
 }
 
 export default function TaskFilters({
@@ -36,6 +38,7 @@ export default function TaskFilters({
     hideAssignedTo = false,
     isLoadingAssignees = false,
     onClearFilters,
+    exportControl,
 }: TaskFiltersProps) {
     const hasActiveFilters = Boolean(search.trim() || priority !== "all" || assignedTo !== "");
 
@@ -128,6 +131,7 @@ export default function TaskFilters({
                 <X className="h-4 w-4" aria-hidden="true" />
                 Clear Filters
             </button>
+            {exportControl}
         </div>
     );
 }

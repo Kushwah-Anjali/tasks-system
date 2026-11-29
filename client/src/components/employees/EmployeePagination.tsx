@@ -16,11 +16,10 @@ export default function EmployeePagination({ table }: EmployeePaginationProps) {
 
   return (
     <div className="flex flex-col gap-3 border-t border-[#E2E8F0] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-      <p className="text-sm text-[#64748B]">
-        Showing <span className="font-medium text-[#0F172A]">{start}</span>–
-        <span className="font-medium text-[#0F172A]">{end}</span> of{" "}
-        <span className="font-medium text-[#0F172A]">{totalRows}</span> employees
-      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm text-[#64748B]">Rows per page<select aria-label="Rows per page" value={pageSize} onChange={(event) => table.setPageSize(Number(event.target.value))} className="h-9 rounded-lg border border-[#E2E8F0] bg-white px-2 text-sm text-[#0F172A]">{[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}</select></label>
+        <p className="text-sm text-[#64748B]">Showing <span className="font-medium text-[#0F172A]">{start}</span>–<span className="font-medium text-[#0F172A]">{end}</span> of <span className="font-medium text-[#0F172A]">{totalRows}</span> employees</p>
+      </div>
 
       <div className="flex items-center gap-2">
         <button

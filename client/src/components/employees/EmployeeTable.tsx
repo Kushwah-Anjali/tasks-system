@@ -42,6 +42,7 @@ interface EmployeeTableProps {
   onViewEmployee: (employee: Employee) => void;
   onEditEmployee: (employee: Employee) => void;
   onDeactivateEmployee: (employee: Employee) => void;
+  onSortingChange?: (sorting: SortingState) => void;
 }
 
 export default function EmployeeTable({
@@ -52,11 +53,17 @@ export default function EmployeeTable({
   onViewEmployee,
   onEditEmployee,
   onDeactivateEmployee,
+  onSortingChange,
 }: EmployeeTableProps) {
-  const [sorting, setSorting] =
+  const [sorting, setSortingState] =
     useState<SortingState>([
       { id: "employee", desc: false },
     ]);
+  const updateSorting = (updater: SortingState | ((old: SortingState) => SortingState)) => {
+    const next = typeof updater === "function" ? updater(sorting) : updater;
+    setSortingState(next);
+    onSortingChange?.(next);
+  };
 
   const data = useMemo(
     () => employees,
@@ -229,13 +236,13 @@ columnHelper.display({
     data,
     columns,
     state: { sorting },
-    onSortingChange: setSorting,
+    onSortingChange: updateSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel:
       getPaginationRowModel(),
     initialState: {
-      pagination: { pageSize: 8 },
+      pagination: { pageSize: 10 },
     },
   });
 
@@ -257,6 +264,8 @@ columnHelper.display({
                     (header) => (
                       <th
                         key={header.id}
+                        scope="col"
+                        aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : "none"}
                         className="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-[#64748B] first:pl-6 last:pr-6"
                       >
                         {header.isPlaceholder
@@ -329,6 +338,10 @@ columnHelper.display({
               rows.map((row) => (
                 <tr
                   key={row.id}
+                  tabIndex={0}
+                  aria-label={`Open details for ${row.original.fullName}`}
+                  onClick={(event) => { if (!(event.target as HTMLElement).closest("a,button,input,select,textarea,[role='button']")) onViewEmployee(row.original); }}
+                  onKeyDown={(event) => { if ((event.key === "Enter" || event.key === " ") && event.target === event.currentTarget) { event.preventDefault(); onViewEmployee(row.original); } }}
                   className="border-b border-[#E2E8F0] last:border-none transition-colors duration-150 hover:bg-[#F8FAFC]"
                 >
                   {row

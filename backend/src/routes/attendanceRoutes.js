@@ -12,6 +12,7 @@ const attendanceUserMiddleware = require("../middleware/roleMiddleware")(
   "manager",
   "employee"
 );
+const exportController = require("../controllers/exportController");
 
 const router = express.Router();
 
@@ -34,6 +35,8 @@ router.get(
   attendanceViewerMiddleware,
   attendanceController.getDailyAttendance
 );
+router.get("/export", authMiddleware, attendanceUserMiddleware, attendanceViewerMiddleware, exportController.exportAttendance);
+router.get("/employee/:employeeId/export", authMiddleware, attendanceUserMiddleware, attendanceViewerMiddleware, exportController.exportEmployeeAttendance);
 router.get(
   "/employee/:employeeId/summary",
   authMiddleware,

@@ -3,6 +3,7 @@ import axios from "axios";
 import {
     clearCurrentUser,
 } from "../utils/authStorage";
+import { mutationSuccessMessage, showToast } from "../utils/toast";
 
 
         const api = axios.create({
@@ -15,7 +16,14 @@ import {
 });
 
 api.interceptors.response.use(
-    (response) => response,
+    (response) => {
+        const method = response.config.method?.toLowerCase() || "get";
+        if (["post", "patch", "put", "delete"].includes(method)) {
+            const message = mutationSuccessMessage(method, response.config.url || "", response.data, response.config.data);
+            if (message) showToast(message);
+        }
+        return response;
+    },
 
     (error: unknown) => {
         if (

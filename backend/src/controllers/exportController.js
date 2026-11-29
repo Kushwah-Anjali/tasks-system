@@ -1,0 +1,205 @@
+const taskService = require("../services/taskService");
+const leadService = require("../services/leadService");
+const attendanceService = require("../services/attendanceService");
+const employeeService = require("../services/employeeService");
+const adminService = require("../services/adminService");
+const dashboardService = require("../services/dashboardService");
+const { sendWorkbook, MAX_EXPORT_ROWS } = require("../services/excelExportService");
+const { listMyLeads } = leadService;
+
+const error = (res, cause) => {
+  if (res.headersSent) return res.destroy(cause);
+  const status = cause.statusCode || 500;
+  if (status >= 500) console.error("Excel export failed:", cause.code || "INTERNAL_ERROR");
+  return res.status(status).json({ message: status >= 500 ? "Unable to generate this Excel export. Please try again." : cause.message });
+};
+
+const text = (query, key, fallback = "") => {
+  const value = query[key] ?? fallback;
+  if (typeof value !== "string" || value.length > 255) throw Object.assign(new Error(`Invalid ${key}.`), { statusCode: 400 });
+  return value;
+};
+const asText = (value) => value == null ? "" : String(value);
+const asDate = (value) => value == null ? "" : typeof value === "string" ? value.slice(0, 10) : new Date(value).toISOString().slice(0, 10);
+const asKolkataTimestamp = (value) => {
+  if (!value) return "";
+  const input = value instanceof Date ? value : new Date(`${String(value).replace(" ", "T").replace(/Z?$/, "Z")}`);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(input);
+};
+const filenameDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+const filenameSlug = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "list";
+
+async function* arrayRows(items, map = (row) => row) { for (const item of items) yield map(item); }
+async function* pagedTasks(query, userId) {
+  let page = 1;
+  while (true) {
+    const result = await taskService.getAllTasks({ ...query, page: String(page), pageSize: "50" }, userId);
+    for (const task of result.tasks) yield { ...task, assigned_date: asDate(task.assigned_date), due_date: asDate(task.due_date), status: taskStatus(task.status), priority: String(task.priority || "medium").replace(/^./, (letter) => letter.toUpperCase()) };
+    if (page * 50 >= result.total) break;
+    if (page * 50 >= MAX_EXPORT_ROWS) throw Object.assign(new Error("This export contains more than 20,000 records. Narrow your filters and try again."), { statusCode: 413 });
+    page += 1;
+  }
+}
+const taskStatus = (status) => ({ assigned: "Assigned", in_progress: "In Progress", submitted: "Submitted", under_review: "Under Review", changes_required: "Changes Required", completed: "Completed" }[status] || status || "Assigned");
+async function* pagedLeads(query, userId) {
+  let page = 1;
+  while (true) {
+    const result = await leadService.listLeads({ ...query, page: String(page), pageSize: "50" }, userId, { exportOnly: true });
+    for (const lead of result.leads) yield lead;
+    if (page * 50 >= result.total) break;
+    if (page * 50 >= MAX_EXPORT_ROWS) throw Object.assign(new Error("This export contains more than 20,000 records. Narrow your filters and try again."), { statusCode: 413 });
+    page += 1;
+  }
+}
+
+const exportTasks = async (req, res) => {
+  try {
+    const query = { ...req.query };
+    query.page = "1"; query.pageSize = "50";
+    const labels = { active: "Active tasks", completed: "Completed tasks" };
+    const view = text(query, "view", "active"); const scope = text(query, "scope", "all"); const assignedTo = text(query, "assignedTo");
+    const assignedName = assignedTo ? await taskService.getTaskAssigneeName(assignedTo) : null;
+    await sendWorkbook(res, { filename: `manager-${filenameSlug(scope)}-${filenameSlug(view)}-tasks-${filenameDate()}.xlsx`, sheetName: "Tasks", filters: `${labels[view] || "Tasks"}; scope ${scope}; priority ${text(query, "priority", "all")}; assignee ${assignedTo ? assignedName || "Unavailable" : "all"}; search ${text(query, "search") || "none"}`,
+      columns: [
+        { key: "title", label: "Task", width: 34, wrap: true }, { key: "assigned_to_name", label: "Assigned to", width: 24 },
+        { key: "created_by_name", label: "Created by", width: 24 }, { key: "assigned_date", label: "Assigned date", width: 16 },
+        { key: "due_date", label: "Due date", width: 16 }, { key: "priority", label: "Priority", width: 14 }, { key: "status", label: "Status", width: 20 },
+      ], rows: pagedTasks(query, req.user.id) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportLeads = async (req, res) => {
+  try {
+    const query = { ...req.query }; query.page = "1"; query.pageSize = "50";
+    const view = text(query, "view", "All");
+    const assignedTo = text(query, "assignedTo", "all");
+    const assigneeName = assignedTo === "all" || assignedTo === "unassigned" ? null : await leadService.getLeadAssigneeName(assignedTo);
+    const leadType = text(query, "leadType", "all");
+    if (!["all", "Residential", "Commercial"].includes(leadType)) throw Object.assign(new Error("Invalid lead type filter."), { statusCode: 400 });
+    await sendWorkbook(res, { filename: `manager-${filenameSlug(view)}-leads-${filenameDate()}.xlsx`, sheetName: "Leads", filters: `Tab ${view}; type ${leadType}; search ${text(query, "search") || "none"}; assignee ${assignedTo === "unassigned" ? "unassigned" : assignedTo === "all" ? "all" : assigneeName || "Unavailable"}; needs review ${text(query, "needsReviewOnly", "false")}`,
+      columns: [
+        { key: "customerName", label: "Customer", width: 26 }, { key: "phone", label: "Phone", width: 16 }, { key: "alternatePhone", label: "Alternate mobile", width: 18 }, { key: "leadType", label: "Lead type", width: 18 }, { key: "nextActionOwnerName", label: "Next action owner", width: 24 },
+        { key: "status", label: "Status", width: 16 }, { key: "latestRemark", label: "Latest remark", width: 38, wrap: true },
+        { key: "age", label: "Age / duration", width: 20 }, { key: "nextFollowUp", label: "Follow-up", width: 18 },
+      ], rows: (async function* () { for await (const lead of pagedLeads(query, req.user.id)) yield { ...lead, phone: asText(lead.phone), alternatePhone: asText(lead.alternatePhone), age: lead.status === "Completed" ? `${lead.ageDays} day${lead.ageDays === 1 ? "" : "s"} duration` : `${lead.ageDays} days open`, nextFollowUp: asDate(lead.nextFollowUp) }; })() });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportAttendance = async (req, res) => {
+  try {
+    const date = text(req.query, "date");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > filenameDate()) throw Object.assign(new Error("Choose a valid attendance date that is not in the future."), { statusCode: 400 });
+    const sortBy = text(req.query, "sortBy", "employee"); const sortDirection = text(req.query, "sortDirection", "asc");
+    if (!["employee", "department", "designation", "status", "late"].includes(sortBy) || !["asc", "desc"].includes(sortDirection)) throw Object.assign(new Error("Unsupported attendance sort option."), { statusCode: 400 });
+    const rows = await attendanceService.getDailyAttendance(date, MAX_EXPORT_ROWS + 1, sortBy, sortDirection);
+    await sendWorkbook(res, { filename: `attendance-${date}.xlsx`, sheetName: "Attendance", filters: `Date ${date}; sort ${sortBy} ${sortDirection}`,
+      columns: [ { key: "full_name", label: "Employee", width: 24 }, { key: "email", label: "Email", width: 30 }, { key: "department", label: "Department", width: 20 },
+        { key: "designation", label: "Designation", width: 22 }, { key: "attendance_status", label: "Attendance", width: 16 }, { key: "late", label: "Late", width: 12 },
+        { key: "late_time", label: "Late time", width: 14 } ],
+      rows: arrayRows(rows, (row) => ({ ...row, attendance_status: row.status || "Not marked", late: row.is_late ? "Yes" : "No", late_time: row.late_time || "" })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportEmployeeAttendance = async (req, res) => {
+  try {
+    const employeeId = Number(req.params.employeeId); const year = Number(text(req.query, "year")); const month = Number(text(req.query, "month"));
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0 || !Number.isInteger(year) || year < 1000 || year > 9999 || !Number.isInteger(month) || month < 1 || month > 12) {
+      throw Object.assign(new Error("Choose a valid employee and month."), { statusCode: 400 });
+    }
+    const records = await attendanceService.getEmployeeAttendance(employeeId, year, month, MAX_EXPORT_ROWS + 1);
+    await sendWorkbook(res, { filename: `attendance-history-${year}-${String(month).padStart(2, "0")}.xlsx`, sheetName: "Attendance history", filters: `Month ${year}-${String(month).padStart(2, "0")}`,
+      columns: [ { key: "attendance_date", label: "Date", width: 16 }, { key: "attendance_status", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "late_time", label: "Late time", width: 14 }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
+      rows: arrayRows(records, (record) => ({ ...record, attendance_date: asDate(record.attendance_date), attendance_status: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[record.status] || record.status), late: record.is_late ? "Yes" : "No", late_time: record.late_time || "" })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportTodayAttendance = async (req, res) => {
+  try {
+    const rows = await dashboardService.getRecentAttendance(MAX_EXPORT_ROWS + 1, MAX_EXPORT_ROWS + 1);
+    await sendWorkbook(res, { filename: `todays-attendance-${filenameDate()}.xlsx`, sheetName: "Today's attendance", filters: `Date ${filenameDate()}`,
+      columns: [ { key: "full_name", label: "Employee", width: 24 }, { key: "status_display", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
+      rows: arrayRows(rows, (row) => ({ ...row, status_display: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[row.status] || row.status), late: row.is_late ? `Yes${row.late_time ? ` · ${String(row.late_time).slice(0, 5)}` : ""}` : "No" })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportLeadAssignments = async (req, res) => {
+  try {
+    const leadId = req.params.id;
+    const { leadName, assignments } = await leadService.listLeadExecutionAssignments(leadId, req.user, MAX_EXPORT_ROWS + 1);
+    await sendWorkbook(res, { filename: `lead-${leadId}-assigned-work-${filenameDate()}.xlsx`, sheetName: "Assigned work", filters: `Lead ${leadName}; execution assignments`,
+      columns: [ { key: "employeeName", label: "Employee", width: 24 }, { key: "employeeEmail", label: "Email", width: 30 }, { key: "department", label: "Department", width: 20 },
+        { key: "instruction", label: "Instructions", width: 38, wrap: true }, { key: "workStatus", label: "State", width: 18 }, { key: "latestUpdate", label: "Latest update", width: 38, wrap: true }, { key: "reviewInstruction", label: "Rework", width: 38, wrap: true } ],
+      rows: arrayRows(assignments, (assignment) => ({ ...assignment, workStatus: ({ assigned: "In progress", submitted: "Awaiting manager review", rework_requested: "Rework requested", approved: "Approved", ended: "Ended" }[assignment.workStatus] || String(assignment.workStatus || "").replaceAll("_", " ")) })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportEmployees = async (req, res) => {
+  try {
+    const search = text(req.query, "search").trim().toLowerCase();
+    const department = text(req.query, "department"); const status = text(req.query, "status");
+    const sortBy = text(req.query, "sortBy", "employee"); const direction = text(req.query, "sortDirection", "asc");
+    const sortColumns = { employee: "full_name", registrationNumber: "registration_number", department: "department", designation: "designation", joiningDate: "joining_date", status: "is_active" };
+    if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(direction)) throw Object.assign(new Error("Unsupported employee sort option."), { statusCode: 400 });
+    if (status && !["Active", "Inactive"].includes(status)) throw Object.assign(new Error("Unsupported employee status filter."), { statusCode: 400 });
+    const matching = await employeeService.getEmployeesForExport({ search, department, status, sortBy, direction, limit: MAX_EXPORT_ROWS + 1 });
+    await sendWorkbook(res, { filename: `employees-${filenameDate()}.xlsx`, sheetName: "Employees", filters: `Department ${department || "all"}; status ${status || "all"}; search ${search || "none"}`,
+      columns: [ { key: "full_name", label: "Employee", width: 25 }, { key: "registration_number", label: "Registration number", width: 22 }, { key: "email", label: "Email", width: 30 },
+        { key: "department", label: "Department", width: 20 }, { key: "designation", label: "Designation", width: 22 },
+        { key: "joining_date", label: "Joining date", width: 16 }, { key: "employee_status", label: "Status", width: 14 }, { key: "attendance_access", label: "Attendance access", width: 20 } ],
+      rows: arrayRows(matching, (row) => ({ ...row, registration_number: asText(row.registration_number), joining_date: asDate(row.joining_date), employee_status: Number(row.is_active) ? "Active" : "Inactive", attendance_access: Number(row.can_manage_attendance) ? "Granted" : "Not granted" })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportAccounts = async (req, res) => {
+  try {
+    const role = text(req.query, "role", "manager"); const search = text(req.query, "search").trim().toLowerCase(); const status = text(req.query, "status", "all");
+    const sortBy = text(req.query, "sortBy", "name"); const sortDirection = text(req.query, "sortDirection", "asc");
+    if (!["manager", "employee"].includes(role) || !["all", "active", "inactive"].includes(status) || !["name", "email", "role", "status"].includes(sortBy) || !["asc", "desc"].includes(sortDirection)) throw Object.assign(new Error("Invalid account filters or sorting."), { statusCode: 400 });
+    const matching = await adminService.getAccountsForExport({ role, search: search.trim(), status, sortBy, sortDirection, limit: MAX_EXPORT_ROWS + 1 });
+    await sendWorkbook(res, { filename: `admin-${role}-accounts-${filenameDate()}.xlsx`, sheetName: "Accounts", filters: `Tab ${role}; status ${status}; search ${search || "none"}; sort ${sortBy} ${sortDirection}`,
+      columns: [ { key: "full_name", label: "Name", width: 28 }, { key: "email", label: "Email", width: 34 }, { key: "role", label: "Role", width: 16 }, { key: "account_status", label: "Status", width: 14 } ],
+      rows: arrayRows(matching, (row) => ({ ...row, account_status: Number(row.is_active) ? "Active" : "Inactive" })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportEmployeeTasks = async (req, res) => {
+  try {
+    const tab = text(req.query, "tab", "assigned"); const search = text(req.query, "search").trim().toLowerCase();
+    if (!["assigned", "created"].includes(tab)) throw Object.assign(new Error("Invalid task tab."), { statusCode: 400 });
+    const rows = tab === "assigned" ? await taskService.getMyTasks(req.user.id, MAX_EXPORT_ROWS + 1) : await taskService.getCreatedByMe(req.user.id, MAX_EXPORT_ROWS + 1);
+    if (rows.length > MAX_EXPORT_ROWS) throw Object.assign(new Error("This export contains more than 20,000 records. Narrow your results and try again."), { statusCode: 413 });
+    const matching = rows.filter((row) => !search || `${row.title} ${row.assigned_to_name} ${row.created_by_name} ${row.status}`.toLowerCase().includes(search));
+    await sendWorkbook(res, { filename: `my-${tab}-tasks-${filenameDate()}.xlsx`, sheetName: tab === "assigned" ? "Assigned tasks" : "Created tasks", filters: `Tab ${tab}; search ${search || "none"}`,
+      columns: [ { key: "title", label: "Task", width: 34, wrap: true }, { key: tab === "assigned" ? "created_by_name" : "assigned_to_name", label: tab === "assigned" ? "Assigned by" : "Assigned to", width: 24 },
+        { key: "assigned_date", label: "Assigned date", width: 16 }, { key: "due_date", label: "Due date", width: 16 }, { key: "assignment_status", label: "Acceptance", width: 16 },
+        { key: "status", label: "Status", width: 20 }, { key: "pending_assignee_name", label: "Forward", width: 24 } ], rows: arrayRows(matching, (task) => ({ ...task, assigned_date: asDate(task.assigned_date), due_date: asDate(task.due_date), status: taskStatus(task.status), assignment_status: ({ pending: "Pending", accepted: "Accepted", rejected: "Rejected" }[task.assignment_status] || task.assignment_status) })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+const exportEmployeeLeads = async (req, res) => {
+  try {
+    const tab = text(req.query, "tab", "current"); const search = text(req.query, "search").trim().toLowerCase(); const leadType = text(req.query, "leadType", "all");
+    if (!["current", "history"].includes(tab)) throw Object.assign(new Error("Invalid lead tab."), { statusCode: 400 });
+    if (!["all", "Residential", "Commercial"].includes(leadType)) throw Object.assign(new Error("Invalid lead type filter."), { statusCode: 400 });
+    if (tab === "current") {
+      const rows = await listMyLeads(req.user, { search, leadType, limit: MAX_EXPORT_ROWS + 1, exportOnly: true });
+      await sendWorkbook(res, { filename: `my-current-leads-${filenameDate()}.xlsx`, sheetName: "Current leads", filters: `Tab current; lead type ${leadType}; search ${search || "none"}`,
+        columns: [ { key: "customerName", label: "Customer", width: 26 }, { key: "leadType", label: "Lead type", width: 18 }, { key: "leadReference", label: "Lead reference", width: 18 }, { key: "department", label: "Department", width: 20 },
+          { key: "status", label: "Lead status", width: 16 }, { key: "assignmentStatus", label: "My assignment", width: 24 }, { key: "leadDate", label: "Lead date", width: 16 }, { key: "instruction", label: "Instructions", width: 38, wrap: true } ],
+        rows: arrayRows(rows, (lead) => {
+          const assignment = lead.assignments[0];
+          const status = assignment?.type === "execution" ? ({ submitted: "Awaiting manager review", rework_requested: "Rework requested", approved: "Approved", assigned: "In progress", ended: "Ended" }[assignment.workStatus] || assignment.workStatus) : lead.needsCreatorReview && lead.reviewKind === "manager_update" ? "Awaiting manager review" : "In progress";
+          return { customerName: lead.customerName, leadType: lead.leadType, leadReference: `Lead #${lead.id}`, department: assignment?.department || lead.department, status: lead.status, assignmentStatus: status, leadDate: asDate(lead.leadDate), instruction: assignment?.instruction || "" };
+        }) });
+      return;
+    }
+    const rows = await leadService.listMyAssignmentHistoryForExport(req.user, { search, leadType, limit: MAX_EXPORT_ROWS + 1 });
+    await sendWorkbook(res, { filename: `my-assignment-history-${filenameDate()}.xlsx`, sheetName: "Assignment history", filters: `Tab history; lead type ${leadType}; search ${search || "none"}`,
+      columns: [ { key: "customerName", label: "Customer", width: 26 }, { key: "leadType", label: "Lead type", width: 18 }, { key: "leadReference", label: "Lead reference", width: 18 }, { key: "department", label: "Department", width: 20 },
+        { key: "instruction", label: "Instructions", width: 38, wrap: true }, { key: "startedAt", label: "Assigned at", width: 22 }, { key: "endedAt", label: "Ended at", width: 22 },
+        { key: "outcome", label: "Assignment outcome", width: 30 }, { key: "overallLeadStatus", label: "Lead status", width: 18 } ],
+      rows: arrayRows(rows, (item) => ({ customerName: item.customerName, leadReference: item.leadReference, department: item.department, instruction: item.instruction, startedAt: asKolkataTimestamp(item.startedAt), endedAt: asKolkataTimestamp(item.endedAt), outcome: item.outcome, overallLeadStatus: item.overallLeadStatus })) });
+  } catch (cause) { return error(res, cause); }
+};
+
+module.exports = { exportTasks, exportLeads, exportLeadAssignments, exportAttendance, exportEmployeeAttendance, exportTodayAttendance, exportEmployees, exportAccounts, exportEmployeeTasks, exportEmployeeLeads };

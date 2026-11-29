@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const scheduleNoticeTypes = "'lead_schedule_changed','lead_schedule_cancelled','lead_schedule_review'";
 
 const getNotifications = async (
     userId,
@@ -19,12 +20,13 @@ const getNotifications = async (
                 n.message,
                 n.reference_id,
                 n.link,
-                n.is_read,
+                CASE WHEN n.type IN (${scheduleNoticeTypes}) AND completed_schedule_lead.id IS NOT NULL THEN 1 ELSE n.is_read END AS is_read,
                 n.read_at,
                 n.created_at,
                 assignment_link.id AS lead_assignment_id,
                 assignment_link.ended_at AS lead_assignment_ended_at
              FROM notifications n
+             LEFT JOIN leads completed_schedule_lead ON completed_schedule_lead.id = n.reference_id AND completed_schedule_lead.status = 'Completed'
              LEFT JOIN lead_assignments assignment_link ON assignment_link.id = (
                 SELECT a.id FROM lead_assignments a
                  WHERE a.lead_id = n.reference_id AND a.user_id = n.user_id
@@ -40,9 +42,11 @@ const getNotifications = async (
     const [[countResult]] =
         await db.promise().query(
             `SELECT COUNT(*) AS unreadCount
-             FROM notifications
-             WHERE user_id = ?
-               AND is_read = 0`,
+             FROM notifications n
+             LEFT JOIN leads completed_schedule_lead ON completed_schedule_lead.id = n.reference_id AND completed_schedule_lead.status = 'Completed'
+             WHERE n.user_id = ?
+               AND n.is_read = 0
+               AND NOT (n.type IN (${scheduleNoticeTypes}) AND completed_schedule_lead.id IS NOT NULL)`,
             [userId]
         );
 

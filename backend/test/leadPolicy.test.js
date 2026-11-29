@@ -20,6 +20,12 @@ test("create validation requires complete Indian mobile numbers and accepts opti
   assert.throws(() => policy.validateCreateLead({ ...create, leadType: "Industrial" }), { field: "leadType" });
   assert.deepEqual(policy.validateCreateLead({ ...create, referrerPhone: "" }).referrerPhone, "");
   assert.throws(() => policy.validateCreateLead({ ...create, phone: "" }), { field: "phone", message: "Customer phone is required." });
+  assert.equal(policy.validateCreateLead({ ...create, alternatePhone: "" }).alternatePhone, "");
+  assert.equal(policy.validateCreateLead({ ...create, alternatePhone: "6123456789" }).alternatePhone, "6123456789");
+  assert.throws(() => policy.validateCreateLead({ ...create, alternatePhone: "9876543210" }), { field: "alternatePhone", message: "Alternate mobile number must differ from the customer phone." });
+  for (const alternatePhone of ["987654321", "98765432101", "1234567890", "abcdefghij", "+916123456789"]) {
+    assert.throws(() => policy.validateCreateLead({ ...create, alternatePhone }), { field: "alternatePhone", message: "Enter a valid 10-digit alternate mobile number, or leave it blank" });
+  }
   for (const phone of ["987654321", "98765432101", "1234567890", "abcdefghij", "98765 43210", "+919876543210"]) {
     assert.throws(() => policy.validateCreateLead({ ...create, phone }), { field: "phone", message: "Enter a valid 10-digit customer mobile number" });
   }

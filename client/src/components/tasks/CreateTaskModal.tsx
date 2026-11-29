@@ -5,7 +5,6 @@ import {
 } from "react";
 import { isAxiosError } from "axios";
 import { Mic, Square } from "lucide-react";
-import Swal from "sweetalert2";
 
 import type {
     FormEvent,
@@ -830,12 +829,7 @@ export default function CreateTaskModal({
             const errorMessage = isAxiosError<{ message?: string }>(error)
                 ? error.response?.data?.message || "Please try again."
                 : "Please try again.";
-            await Swal.fire({
-                title: task ? "Unable to save task" : "Unable to create task",
-                text: errorMessage,
-                icon: "error",
-                confirmButtonColor: "#2563EB",
-            });
+            setSubmitError(errorMessage);
         } finally {
             setIsSubmitting(false);
         }

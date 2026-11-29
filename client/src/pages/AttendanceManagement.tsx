@@ -4,6 +4,7 @@ import { Navigate } from "react-router-dom";
 import AttendanceDateSelector from "../components/attendance/AttendanceDateSelector";
 import AttendanceHistoryModal from "../components/attendance/AttendanceHistoryModal";
 import AttendanceTable from "../components/attendance/AttendanceTable";
+import ExportExcelButton from "../components/ui/ExportExcelButton";
 import DashboardLayout from "../components/layout/DashboardLayout";
 import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayout";
 import {
@@ -50,8 +51,7 @@ export default function AttendanceManagement() {
         useState<number | null>(null);
     const [historyEmployee, setHistoryEmployee] =
         useState<AttendanceEmployee | null>(null);
-    const [successMessage, setSuccessMessage] =
-        useState("");
+    const [attendanceSort, setAttendanceSort] = useState<{ sortBy: "employee" | "department" | "designation" | "status" | "late"; direction: "asc" | "desc" }>({ sortBy: "employee", direction: "asc" });
     const [errorMessage, setErrorMessage] =
         useState("");
 
@@ -118,7 +118,7 @@ export default function AttendanceManagement() {
     }, [selectedDate]);
 
     useEffect(() => {
-        void loadAttendance();
+        queueMicrotask(() => void loadAttendance());
     }, [loadAttendance]);
 
     if (!user) {
@@ -144,7 +144,6 @@ export default function AttendanceManagement() {
                 ...changes,
             },
         }));
-        setSuccessMessage("");
     };
 
     const handleDateChange = (value: string) => {
@@ -155,7 +154,6 @@ export default function AttendanceManagement() {
             return;
         }
 
-        setSuccessMessage("");
         setErrorMessage("");
         setSelectedDate(value);
     };
@@ -197,7 +195,6 @@ export default function AttendanceManagement() {
 
         try {
             setSavingEmployeeId(employee.employeeId);
-            setSuccessMessage("");
             setErrorMessage("");
 
             const savedAttendance = await markAttendance({
@@ -225,9 +222,6 @@ export default function AttendanceManagement() {
                     hasExistingRecord: true,
                 },
             }));
-            setSuccessMessage(
-                `Attendance saved for ${employee.fullName}.`
-            );
         } catch {
             setErrorMessage(
                 `Unable to save attendance for ${employee.fullName}.`
@@ -256,15 +250,10 @@ export default function AttendanceManagement() {
                     max={today}
                     onChange={handleDateChange}
                 />
+                <ExportExcelButton endpoint="/attendance/export" params={{ date: selectedDate, sortBy: attendanceSort.sortBy, sortDirection: attendanceSort.direction }} disabled={isLoading || employees.length === 0 || !(user.role === "manager" || user.can_manage_attendance === true)} />
             </div>
 
             <div className="flex flex-col gap-5">
-                {successMessage ? (
-                    <div className="rounded-xl border border-green-100 bg-green-50 px-4 py-3 text-sm font-medium text-[#16A34A]">
-                        {successMessage}
-                    </div>
-                ) : null}
-
                 {errorMessage ? (
                     <div className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-[#EF4444]">
                         {errorMessage}
@@ -293,6 +282,9 @@ export default function AttendanceManagement() {
                         void handleSave(employee)
                     }
                     onViewHistory={setHistoryEmployee}
+                    sortBy={attendanceSort.sortBy}
+                    sortDirection={attendanceSort.direction}
+                    onSortChange={(sortBy, direction) => setAttendanceSort({ sortBy, direction })}
                 />
             </div>
 

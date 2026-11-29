@@ -13,6 +13,23 @@ const getAccounts = async () => {
   return accounts;
 };
 
+const getAccountsForExport = async ({ role, search, status, sortBy = "name", sortDirection = "asc", limit }) => {
+  if (!["manager", "employee"].includes(role) || !["all", "active", "inactive"].includes(status)) throw Object.assign(new Error("Invalid account filters."), { statusCode: 400 });
+  const sortColumns = { name: "full_name", email: "email", role: "role", status: "is_active" };
+  if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(sortDirection)) throw Object.assign(new Error("Invalid account sorting."), { statusCode: 400 });
+  const conditions = ["role = ?"];
+  const params = [role];
+  if (status === "active") conditions.push("is_active = 1");
+  if (status === "inactive") conditions.push("is_active <> 1");
+  if (search) {
+    const escaped = search.replace(/[!%_]/g, (character) => `!${character}`);
+    conditions.push("(LOWER(full_name) LIKE LOWER(?) ESCAPE '!' OR LOWER(email) LIKE LOWER(?) ESCAPE '!')");
+    params.push(`%${escaped}%`, `%${escaped}%`);
+  }
+  const [rows] = await db.promise().query(`SELECT full_name, email, role, is_active FROM users WHERE ${conditions.join(" AND ")} ORDER BY ${sortColumns[sortBy]} ${sortDirection.toUpperCase()}, id ASC LIMIT ?`, [...params, limit]);
+  return rows;
+};
+
 const createManager = async ({ fullName, email, password }) => {
   const passwordHash = await bcrypt.hash(password, 10);
   const connection = await db.promise().getConnection();
@@ -148,6 +165,7 @@ const resetAccountPassword = async ({ adminUserId, targetUserId, currentPassword
 
 module.exports = {
   getAccounts,
+  getAccountsForExport,
   createManager,
   createEmployee,
   setAccountActive,

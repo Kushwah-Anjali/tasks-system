@@ -2,6 +2,7 @@ import { Search, ChevronDown, X, Plus } from "lucide-react";
 import type {
     EmployeeStatus,
 } from "../../types/employee";
+import type { ReactNode } from "react";
 
 const statusOptions: EmployeeStatus[] = ["Active", "Inactive", "On Leave"];
 
@@ -18,6 +19,7 @@ interface EmployeeFiltersProps {
   onStatusChange: (value: EmployeeStatus | "") => void;
   onClearFilters: () => void;
   onAddEmployee?: () => void;
+  exportControl?: ReactNode;
 }
 
 export default function EmployeeFilters({
@@ -30,6 +32,7 @@ export default function EmployeeFilters({
   onStatusChange,
   onClearFilters,
   onAddEmployee,
+  exportControl,
 }: EmployeeFiltersProps) {
   const hasActiveFilters = Boolean(search || department || status);
 
@@ -122,6 +125,7 @@ export default function EmployeeFilters({
         <Plus className="h-4 w-4" strokeWidth={2.5} />
         Add Employee
       </button>
+      {exportControl}
     </div>
   );
 }

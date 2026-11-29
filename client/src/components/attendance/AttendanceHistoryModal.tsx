@@ -18,6 +18,7 @@ import type {
     EmployeeMonthlyAttendanceSummary,
 } from "../../types/attendance";
 import AppModal from "../ui/AppModal";
+import ExportExcelButton from "../ui/ExportExcelButton";
 
 interface AttendanceHistoryModalProps {
     employee: AttendanceEmployee | null;
@@ -194,7 +195,8 @@ export default function AttendanceHistoryModal({
                     </div>
                 </div>
 
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <label
                         htmlFor="attendanceHistoryMonth"
                         className="text-sm font-semibold text-[#0F172A]"
@@ -214,6 +216,8 @@ export default function AttendanceHistoryModal({
                             className="h-11 min-w-0 w-full rounded-xl border border-[#E2E8F0] bg-white pl-10 pr-4 text-sm text-[#0F172A] outline-none focus:border-[#2563EB] focus:ring-4 focus:ring-[#2563EB]/10"
                         />
                     </div>
+                  </div>
+                  {employee ? <ExportExcelButton endpoint={`/attendance/employee/${employee.employeeId}/export`} params={{ year: Number(selectedMonth.slice(0, 4)), month: Number(selectedMonth.slice(5, 7)) }} disabled={isLoading || records.length === 0} /> : null}
                 </div>
 
                 {errorMessage ? (

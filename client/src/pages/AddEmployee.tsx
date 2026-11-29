@@ -54,10 +54,7 @@ export default function AddEmployee() {
         designation: values.designation.trim(),
         joining_date: values.joiningDate,
       });
-      navigate("/employees", {
-        replace: true,
-        state: { successMessage: "Employee created successfully." },
-      });
+      navigate("/employees", { replace: true });
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error));
     } finally {

@@ -2,6 +2,7 @@ import type {
     RecentAttendanceRecord,
     RecentAttendanceStatus,
 } from "../../services/dashboardService";
+import ExportExcelButton from "../ui/ExportExcelButton";
 
 interface RecentAttendanceProps {
     rows: RecentAttendanceRecord[];
@@ -55,13 +56,12 @@ export default function RecentAttendance({
 }: RecentAttendanceProps) {
     return (
         <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
-            <div className="border-b border-[#E2E8F0] bg-slate-50 px-5 py-5 sm:px-6">
-                <h2 className="text-base font-semibold text-[#0F172A]">
-                    Today&apos;s Attendance
-                </h2>
-                <p className="mt-0.5 text-xs text-[#64748B]">
-                    Latest attendance records marked today
-                </p>
+            <div className="flex flex-col gap-3 border-b border-[#E2E8F0] bg-slate-50 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <div>
+                    <h2 className="text-base font-semibold text-[#0F172A]">Today&apos;s Attendance</h2>
+                    <p className="mt-0.5 text-xs text-[#64748B]">Latest attendance records marked today</p>
+                </div>
+                <ExportExcelButton endpoint="/dashboard/recent-attendance/export" params={{}} disabled={isLoading || rows.length === 0} />
             </div>
 
             <div className="overflow-x-auto">

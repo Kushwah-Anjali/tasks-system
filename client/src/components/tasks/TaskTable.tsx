@@ -26,6 +26,7 @@ import TaskStatusBadge, { ResponseStatusBadge } from "./TaskStatusBadge";
 import { TaskAgingBadge, TaskPriorityBadge } from "./TaskIndicators";
 import { formatTaskDate } from "./taskDateUtils";
 import type { TaskModalMode } from "./TaskWorkspaceModal";
+import { showToast } from "../../utils/toast";
 
 interface TaskTableProps {
     tasks: Task[];
@@ -107,22 +108,11 @@ export default function TaskTable({
         setDeletingTaskId(task.id);
         try {
             await onTaskDelete(task.id);
-            await Swal.fire({
-                title: "Task deleted",
-                text: `“${task.title}” was permanently deleted.`,
-                icon: "success",
-                confirmButtonColor: "#2563EB",
-            });
         } catch (error) {
             const message = isAxiosError<{ message?: string }>(error)
                 ? error.response?.data?.message || "The task could not be deleted. Please try again."
                 : "The task could not be deleted. Please try again.";
-            await Swal.fire({
-                title: "Unable to delete task",
-                text: message,
-                icon: "error",
-                confirmButtonColor: "#2563EB",
-            });
+            showToast(message, "error");
         } finally {
             setDeletingTaskId(null);
         }
@@ -317,7 +307,7 @@ export default function TaskTable({
                         {table.getHeaderGroups().map((headerGroup) => (
                             <tr key={headerGroup.id} className="border-b border-[#E2E8F0]">
                                 {headerGroup.headers.map((header) => (
-                                    <th key={header.id} className="px-4 py-3 first:pl-6 last:pr-6">
+                                    <th key={header.id} scope="col" aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : "none"} className="px-4 py-3 first:pl-6 last:pr-6">
                                         {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
                                     </th>
                                 ))}

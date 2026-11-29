@@ -58,3 +58,25 @@ For a future hosted release, verify and back up the hosted database, then apply 
 `20261124_multi_execution_assignments.sql` additively extends `lead_assignments` with per-assignment execution progress and review fields, an active execution employee generated key with a unique `(lead_id, employee)` constraint, and the append-only `lead_assignment_events` history table. Existing assignment rows remain in place. Legacy pending execution reviews and assignment-linked activities are copied into the new per-assignment history. It was applied to the verified local MySQL `localhost:3306/employee_management` database after confirming no duplicate active execution assignments; three preexisting assignment rows remained. No hosted database was accessed or changed. Apply this migration only after verifying the target database and resolving any duplicate active execution assignment rows; the application does not run migrations automatically.
 
 `20261124_profile_avatars.sql` adds nullable `users.avatar_preset_id`. Existing accounts remain `NULL` and receive a deterministic preset in the UI; no appearance is inferred from account names. It is additive and safe to rerun. The profile API requires this column. It was applied to the verified local MySQL `localhost:3306/employee_management` database on `DESKTOP-RG6D58M` after confirming `@@read_only = 0`; no hosted database was accessed or changed. No photo key or local upload directory is added: uploads stay disabled until durable object storage and its backend delivery/configuration are selected.
+
+`20261128_lead_assignment_timestamp_accuracy.sql` clears a pending assignment's `submitted_at` only when the prior multi-assignment migration supplied a fallback date, and there is no assignment-linked submission event or original lead review timestamp to support it. It preserves assignment status, remarks, and history. For a new deployment, apply it after `20261124_multi_execution_assignments.sql` and before deploying the updated backend and frontend. Verify the target is the intended local development database first; it has not been run here or against hosted data.
+
+`20261129_lead_sales_followups.sql` additively creates independent Sales appointment and event-history tables. Existing leads and `next_follow_up_date` values remain unchanged; the app does not infer appointment ownership, action, time, or actor from legacy dates. The backend uses a pending appointment for the lead's follow-up display once one is created, while preserving the legacy date until then. Apply after `20261123_manager_leads.sql` and `20261124_multi_execution_assignments.sql` (and their dependent Leads schema migrations), then deploy the backend and frontend. On 2026-11-29, this migration and `20261128_lead_alternate_mobile.sql` were applied to the verified local `localhost:3306/employee_management` database (`@@hostname = DESKTOP-RG6D58M`, `@@read_only = 0`). The Leads, assignment, activity, and assignment-event row counts were identical before and after. No hosted database was accessed or changed.
+
+`20261129_close_completed_schedule_reviews.sql` adds nullable schedule-review closure timestamp/reason fields and idempotently resolves outstanding schedule review events and schedule alert notifications attached to already-completed leads. It does not populate manager acknowledgement fields or remove history. For new deployments, apply after `20261129_lead_sales_followups.sql` and before deploying the updated backend. On 2026-11-29 it was applied only to the verified local `localhost/employee_management` database on `DESKTOP-RG6D58M` (`@@read_only = 0`): both closure columns were present, the two stale completed-lead review events and two unread schedule alerts were repaired, and zero matching stale records remained. No production database was accessed.
+
+From the repository root, after verifying the intended development database:
+
+```powershell
+Get-Content backend/migrations/20261129_lead_sales_followups.sql | mysql --host=$env:DB_HOST --user=$env:DB_USER --password $env:DB_NAME
+```
+
+The SQL client prompts for the database password. Verify both `lead_sales_followups` and `lead_sales_followup_events` exist before deploying the updated application. The migration is additive and is not run automatically.
+
+After `20261129_lead_sales_followups.sql`, apply the completed schedule-review repair to the intended database:
+
+```powershell
+Get-Content backend/migrations/20261129_close_completed_schedule_reviews.sql | mysql --host=$env:DB_HOST --user=$env:DB_USER --password $env:DB_NAME
+```
+
+The repair is repeatable and only updates unresolved schedule events plus unread schedule notification types for leads whose status is `Completed`.

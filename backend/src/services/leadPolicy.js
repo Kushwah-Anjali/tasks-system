@@ -38,12 +38,17 @@ const isValidIndianPhone = (value) => typeof value === "string" && /^[6-9][0-9]{
 
 const validateCreateLead = (body) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new LeadError("Lead details are required.");
-  const allowed = new Set(["customerName", "phone", "address", "source", "referredBy", "referrerPhone", "channelPartner", "suryamitra", "leadType", "leadDate", "nextFollowUp", "initialRemark", "assignedToId"]);
+  const allowed = new Set(["customerName", "phone", "alternatePhone", "address", "source", "referredBy", "referrerPhone", "channelPartner", "suryamitra", "leadType", "leadDate", "nextFollowUp", "initialRemark", "assignedToId"]);
   if (Object.keys(body).some((key) => !allowed.has(key))) throw new LeadError("Lead details contain unsupported fields.");
   const customerName = cleanText(body.customerName, "Customer name", { required: true, max: 100 });
   if (typeof body.phone !== "string" || !body.phone) throw new LeadError("Customer phone is required.", 400, "LEAD_INVALID", "phone");
   const phone = body.phone;
   if (!isValidIndianPhone(phone)) throw new LeadError("Enter a valid 10-digit customer mobile number", 400, "LEAD_INVALID", "phone");
+  const rawAlternatePhone = body.alternatePhone === undefined || body.alternatePhone === null ? "" : body.alternatePhone;
+  if (typeof rawAlternatePhone !== "string") throw new LeadError("Alternate mobile number must be text.", 400, "LEAD_INVALID", "alternatePhone");
+  const alternatePhone = rawAlternatePhone.trim();
+  if (alternatePhone && !isValidIndianPhone(alternatePhone)) throw new LeadError("Enter a valid 10-digit alternate mobile number, or leave it blank", 400, "LEAD_INVALID", "alternatePhone");
+  if (alternatePhone && alternatePhone === phone) throw new LeadError("Alternate mobile number must differ from the customer phone.", 400, "LEAD_INVALID", "alternatePhone");
   const address = cleanText(body.address, "Address", { required: true, max: 500 });
   const source = body.source ?? null;
   if (source !== null && (typeof source !== "string" || !LEAD_SOURCES.includes(source))) throw new LeadError("Choose a valid lead source.");
@@ -65,7 +70,7 @@ const validateCreateLead = (body) => {
   const initialRemark = cleanText(body.initialRemark, "Initial remark", { required: true, max: 1000 });
   const assignedToId = body.assignedToId === "" || body.assignedToId === undefined || body.assignedToId === null ? null : Number(body.assignedToId);
   if (assignedToId !== null && (!Number.isSafeInteger(assignedToId) || assignedToId <= 0)) throw new LeadError("Choose a valid Sales employee.");
-  return { customerName, phone, address, source, referredBy, referrerPhone, channelPartner, suryamitra, leadType, leadDate, nextFollowUp, initialRemark, assignedToId };
+  return { customerName, phone, alternatePhone, address, source, referredBy, referrerPhone, channelPartner, suryamitra, leadType, leadDate, nextFollowUp, initialRemark, assignedToId };
 };
 
 const validateId = (value, label = "Lead id") => {
