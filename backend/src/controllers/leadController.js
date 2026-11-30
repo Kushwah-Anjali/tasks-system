@@ -26,16 +26,14 @@ const mineHistoryDetail = wrap((req) => leadService.getMyAssignmentHistory(req.p
 const details = wrap((req) => leadService.getLead(req.params.id, req.user, req.query.assignmentId ?? null));
 const salesAssignees = wrap(() => leadService.getSalesAssignees().then((employees) => ({ employees })));
 const assignees = wrap(() => leadService.getLeadAssignees().then((employees) => ({ employees })));
+const sourceMembers = wrap(() => leadService.getLeadSourceMembers().then((members) => ({ members })));
 const executionAssignees = wrap(() => leadService.getExecutionAssignees().then((employees) => ({ employees })));
 const create = wrap((req) => leadService.createLead(req.body, req.user, requestKey(req)), 201);
 const businessDetails = wrap((req) => leadService.updateBusinessDetails(req.params.id, req.body, req.user, requestKey(req)));
 const salesAssignment = wrap((req) => leadService.assignSalesLead(req.params.id, req.body, req.user, requestKey(req)));
-const execution = wrap((req) => leadService.startOrReassignExecution(req.params.id, req.body, req.user, requestKey(req)));
+const execution = wrap((req) => leadService.assignExecution(req.params.id, req.body, req.user, requestKey(req)));
 const assignmentReview = wrap((req) => leadService.reviewExecutionAssignment(req.params.id, req.params.assignmentId, req.body, req.user, requestKey(req)));
-const assignmentReassign = wrap((req) => leadService.reassignExecutionAssignment(req.params.id, req.params.assignmentId, req.body, req.user, requestKey(req)));
-const assignmentEnd = wrap((req) => leadService.endExecutionAssignment(req.params.id, req.params.assignmentId, req.body, req.user, requestKey(req)));
 const complete = wrap((req) => leadService.completeLead(req.params.id, req.body, req.user, requestKey(req)));
-const managerRemark = wrap((req) => leadService.addManagerRemark(req.params.id, req.body, req.user, requestKey(req)));
 const remove = wrap((req) => leadService.deleteLead(req.params.id, req.user).then(() => ({ message: "Lead permanently deleted." })));
 const employeeSubmission = wrap((req) => leadService.submitEmployeeUpdate(req.params.id, req.body, req.user, req.get("X-Lead-Assignment-Id"), requestKey(req)));
 const employeeUpdateReview = wrap((req) => leadService.reviewEmployeeUpdate(req.params.id, req.get("X-Lead-Assignment-Id"), req.body, req.user, requestKey(req)));
@@ -50,7 +48,7 @@ const scheduleCancel = wrap((req) => leadService.cancelSalesFollowup(req.params.
 const scheduleAcknowledge = wrap((req) => leadService.acknowledgeSalesFollowupEvent(req.params.id, req.params.eventId, req.user, requestKey(req)));
 
 module.exports = {
-  list, mine, mineHistory, mineHistoryDetail, details, assignees, salesAssignees, executionAssignees,
-  create, businessDetails, salesAssignment, execution, assignmentReview, assignmentReassign, assignmentEnd, complete, managerRemark, remove, employeeSubmission, employeeUpdateReview, managerStatus, returnFinalToSales,
+  list, mine, mineHistory, mineHistoryDetail, details, assignees, salesAssignees, sourceMembers, executionAssignees,
+  create, businessDetails, salesAssignment, execution, assignmentReview, complete, remove, employeeSubmission, employeeUpdateReview, managerStatus, returnFinalToSales,
   scheduleList, leadSchedules, scheduleCreate, scheduleChange, scheduleComplete, scheduleCancel, scheduleAcknowledge,
 };

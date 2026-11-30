@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from "react";
-import { isAxiosError } from "axios";
 import Swal from "sweetalert2";
 import { Link } from "react-router-dom";
 import {
@@ -26,7 +25,6 @@ import TaskStatusBadge, { ResponseStatusBadge } from "./TaskStatusBadge";
 import { TaskAgingBadge, TaskPriorityBadge } from "./TaskIndicators";
 import { formatTaskDate } from "./taskDateUtils";
 import type { TaskModalMode } from "./TaskWorkspaceModal";
-import { showToast } from "../../utils/toast";
 
 interface TaskTableProps {
     tasks: Task[];
@@ -108,11 +106,8 @@ export default function TaskTable({
         setDeletingTaskId(task.id);
         try {
             await onTaskDelete(task.id);
-        } catch (error) {
-            const message = isAxiosError<{ message?: string }>(error)
-                ? error.response?.data?.message || "The task could not be deleted. Please try again."
-                : "The task could not be deleted. Please try again.";
-            showToast(message, "error");
+        } catch {
+            // The shared API response handler displays the safe failure result.
         } finally {
             setDeletingTaskId(null);
         }

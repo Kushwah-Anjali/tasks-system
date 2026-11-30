@@ -1,0 +1,13 @@
+{
+  "statuses": {
+    "All": "All",
+    "Pending": "Pending",
+    "Follow-up": "In Sales",
+    "On Hold": "On Hold",
+    "Final": "Final",
+    "Working": "Working",
+    "Completed": "Completed",
+    "Cancelled": "Cancelled"
+  },
+  "actions": { "call": "Call", "visit": "Visit", "follow-up": "Customer contact" }
+}

@@ -105,7 +105,7 @@ export default function Login() {
                 className="rounded-2xl border border-[#E2E8F0] bg-white p-7 shadow-sm sm:p-9"
             >
                 <div className="mb-8">
-                    <h2 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+                    <h2 id="login-heading" tabIndex={-1} className="text-2xl font-bold tracking-tight text-[#0F172A]">
                         Welcome back
                     </h2>
 

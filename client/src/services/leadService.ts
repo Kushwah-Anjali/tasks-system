@@ -1,5 +1,5 @@
 import api from "./api";
-import type { Assignee, CreateLeadInput, EmployeeAssignmentHistory, Lead, LeadListQuery, LeadListResponse, LeadSchedule } from "../types/lead";
+import type { Assignee, CreateLeadInput, EmployeeAssignmentHistory, EmployeeLeadListQuery, EmployeeLeadListResponse, Lead, LeadListQuery, LeadListResponse, LeadSchedule, LeadSourceMember } from "../types/lead";
 
 const key = () => crypto.randomUUID();
 const mutationConfig = (assignmentId?: number) => ({ headers: { "Idempotency-Key": key(), ...(assignmentId ? { "X-Lead-Assignment-Id": String(assignmentId) } : {}) } });
@@ -14,8 +14,8 @@ export const deleteLead = async (id: string): Promise<void> => {
 };
 export const getMyLead = async (id: string, assignmentId?: number): Promise<Lead | EmployeeAssignmentHistory> =>
   (await api.get<Lead | EmployeeAssignmentHistory>(`/leads/${id}`, { params: assignmentId ? { assignmentId } : undefined })).data;
-export const listMyLeads = async (leadType: "all" | "Residential" | "Commercial" = "all"): Promise<Lead[]> => (await api.get<Lead[]>("/leads/mine", { params: { leadType } })).data;
-export const listMyAssignmentHistory = async (leadType: "all" | "Residential" | "Commercial" = "all"): Promise<EmployeeAssignmentHistory[]> => (await api.get<EmployeeAssignmentHistory[]>("/leads/mine/history", { params: { leadType } })).data;
+export const listMyLeads = async (query: EmployeeLeadListQuery): Promise<EmployeeLeadListResponse> => (await api.get<EmployeeLeadListResponse>("/leads/mine", { params: query })).data;
+export const listMyAssignmentHistory = async (query: EmployeeLeadListQuery): Promise<EmployeeLeadListResponse> => (await api.get<EmployeeLeadListResponse>("/leads/mine/history", { params: query })).data;
 export interface ScheduleListQuery { bucket: "today" | "tomorrow" | "overdue" | "upcoming" | "all"; leadType: "all" | "Residential" | "Commercial"; search: string; employeeId?: string; page: number; pageSize: 10 | 25 | 50; sortBy: "date" | "customer" | "leadType" | "employee" | "action"; sortDirection: "asc" | "desc"; }
 export interface ScheduleListResponse { schedules: LeadSchedule[]; total: number; page: number; pageSize: number; }
 export interface ScheduleInput { action: "call" | "visit" | "follow-up"; date: string; time: string; note: string; reason?: string; assignmentId?: number; expectedVersion?: number; }
@@ -32,26 +32,22 @@ export const getSalesAssignees = async (): Promise<Assignee[]> =>
   (await api.get<{ employees: Assignee[] }>("/leads/sales-assignees")).data.employees;
 export const getLeadAssignees = async (): Promise<Assignee[]> =>
   (await api.get<{ employees: Assignee[] }>("/leads/assignees")).data.employees;
+export const getLeadSourceMembers = async (): Promise<LeadSourceMember[]> =>
+  (await api.get<{ members: LeadSourceMember[] }>("/leads/source-members")).data.members;
 export const getExecutionAssignees = async (): Promise<Assignee[]> =>
   (await api.get<{ employees: Assignee[] }>("/leads/execution-assignees")).data.employees;
-export const createLead = async (input: CreateLeadInput): Promise<Lead> =>
-  (await api.post<Lead>("/leads", input, mutationConfig())).data;
+export const createLead = async (input: CreateLeadInput, requestKey: string = key()): Promise<Lead> =>
+  (await api.post<Lead>("/leads", input, { headers: { "Idempotency-Key": requestKey } })).data;
 export const updateBusinessDetails = async (id: string, input: { channelPartner?: string; suryamitra?: string }): Promise<Lead> =>
   (await api.patch<Lead>(`/leads/${id}/business-details`, input, mutationConfig())).data;
 export const assignSalesLead = async (id: string, assigneeId: string, instruction: string, scheduleDisposition?: "transfer" | "cancel", scheduleReason?: string): Promise<Lead> =>
   (await api.post<Lead>(`/leads/${id}/sales-assignment`, { assigneeId, instruction, ...(scheduleDisposition ? { scheduleDisposition } : {}), ...(scheduleReason ? { scheduleReason } : {}) }, mutationConfig())).data;
-export const addManagerRemark = async (id: string, input: { remark: string; nextFollowUp?: string | null }): Promise<Lead> =>
-  (await api.post<Lead>(`/leads/${id}/manager-remark`, input, mutationConfig())).data;
-export const startOrReassignExecution = async (id: string, input: { employeeIds: string[]; instruction: string; instructionOverrides?: Record<string, string> }): Promise<Lead> =>
+export const assignExecution = async (id: string, input: { employeeId: string; instruction?: string }): Promise<Lead> =>
   (await api.post<Lead>(`/leads/${id}/execution`, input, mutationConfig())).data;
 export const returnFinalToSales = async (id: string, assigneeId: string, instruction: string): Promise<Lead> =>
   (await api.post<Lead>(`/leads/${id}/return-to-sales`, { assigneeId, instruction }, mutationConfig())).data;
 export const reviewExecutionAssignment = async (id: string, assignmentId: number, input: { decision: "approve" | "rework"; remark?: string; expectedVersion: number }): Promise<Lead> =>
   (await api.post<Lead>(`/leads/${id}/assignments/${assignmentId}/review`, input, mutationConfig())).data;
-export const reassignExecutionAssignment = async (id: string, assignmentId: number, input: { employeeId: string; instruction: string; reason: string }): Promise<Lead> =>
-  (await api.post<Lead>(`/leads/${id}/assignments/${assignmentId}/reassign`, input, mutationConfig())).data;
-export const endExecutionAssignment = async (id: string, assignmentId: number, reason: string): Promise<Lead> =>
-  (await api.post<Lead>(`/leads/${id}/assignments/${assignmentId}/end`, { reason }, mutationConfig())).data;
 export const completeLead = async (id: string, completionRemark: string): Promise<Lead> =>
   (await api.post<Lead>(`/leads/${id}/complete`, { completionRemark }, mutationConfig())).data;
 export const setManagerLeadStatus = async (id: string, status: "On Hold" | "Cancelled" | "Final", remark: string): Promise<Lead> =>

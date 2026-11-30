@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
 import PasswordInput from "../components/auth/PasswordInput";
 import AdminLayout from "../components/layout/AdminLayout";
 import DashboardLayout from "../components/layout/DashboardLayout";
@@ -10,6 +9,8 @@ import { useUserAvatarProfile } from "../hooks/useUserAvatarProfile";
 import UserAvatar from "../components/profile/UserAvatar";
 import { AVATAR_PRESETS, type AvatarPresetId } from "../utils/avatarPresets";
 import { clearCurrentUser, getCurrentUser, getInitials } from "../utils/authStorage";
+import { showResultDialog } from "../utils/resultDialog";
+import { requestResultNavigation } from "../utils/resultNavigation";
 
 const getErrorMessage = (error: unknown) => {
   if (typeof error === "object" && error && "response" in error) {
@@ -54,7 +55,7 @@ function ProfileSettings({ userId, name }: { userId: number; name: string }) {
   };
 
   return <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6" aria-labelledby="profile-settings-title">
-    <div className="flex items-center gap-3"><UserAvatar userId={userId} name={name} presetId={selectedPreset} photoUrl={profile.photoUrl} size={56} /><div><h1 id="profile-settings-title" className="text-xl font-bold tracking-tight text-[#0F172A]">Profile</h1><p className="mt-1 text-sm text-[#64748B]">Choose how your profile picture appears.</p></div></div>
+    <div className="flex items-center gap-3"><UserAvatar userId={userId} name={name} presetId={selectedPreset} photoUrl={profile.photoUrl} size={56} /><div><h1 id="profile-settings-title" tabIndex={-1} className="text-xl font-bold tracking-tight text-[#0F172A]">Profile</h1><p className="mt-1 text-sm text-[#64748B]">Choose how your profile picture appears.</p></div></div>
     <div className="mt-5 flex flex-wrap gap-2"><button type="button" onClick={() => document.getElementById("avatar-presets")?.focus()} className="rounded-lg bg-blue-700 px-3.5 py-2 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">Choose Avatar</button><button type="button" disabled className="cursor-not-allowed rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-500" title="Persistent photo storage is not configured">Upload Photo</button><button type="button" disabled className="cursor-not-allowed rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-500">Remove Photo / Use Avatar</button></div>
     <p className="mt-2 text-xs text-slate-500">Photo uploads are unavailable until durable object storage is configured. Preset avatars are saved to your account.</p>
     <fieldset className="mt-4"><legend className="mb-2 text-sm font-semibold text-slate-800">Choose an avatar</legend><div id="avatar-presets" tabIndex={-1} className="grid grid-cols-4 gap-2 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:grid-cols-6">{AVATAR_PRESETS.map((avatar) => <button key={avatar.id} type="button" aria-label={`${avatar.label}${selectedPreset === avatar.id ? ", selected" : ""}`} aria-pressed={selectedPreset === avatar.id} onClick={() => { setSelected(avatar.id); setError(""); }} className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-xl border p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${selectedPreset === avatar.id ? "border-blue-600 bg-blue-50 ring-2 ring-blue-200" : "border-slate-200 hover:bg-slate-50"}`}><UserAvatar userId={userId} name={name} presetId={avatar.id} size={42} /><span className="text-[11px] text-slate-600">{avatar.label}</span></button>)}</div></fieldset>
@@ -64,7 +65,6 @@ function ProfileSettings({ userId, name }: { userId: number; name: string }) {
 }
 
 function ChangePasswordForm() {
-  const navigate = useNavigate();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
@@ -74,6 +74,7 @@ function ChangePasswordForm() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSubmitting) return;
+    const submittedFrom = window.location.href;
     setErrorMessage("");
     if (newPassword.length < 6) {
       setErrorMessage("New password must contain at least 6 characters.");
@@ -92,7 +93,8 @@ function ChangePasswordForm() {
     try {
       await changePassword({ currentPassword, newPassword, confirmNewPassword });
       clearCurrentUser();
-      navigate("/login", { replace: true });
+      if (window.location.href !== submittedFrom) return;
+      await showResultDialog({ icon: "success", title: "Password changed", message: "You have been signed out. Sign in with your new password.", afterConfirm: () => requestResultNavigation({ path: "/login", headingId: "login-heading" }) });
     } catch (error) {
       setErrorMessage(getErrorMessage(error));
     } finally {
@@ -103,7 +105,7 @@ function ChangePasswordForm() {
   return (
     <div className="mx-auto w-full max-w-3xl">
       <div className="mb-5">
-        <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">Settings</h1>
+        <h1 id="settings-heading" tabIndex={-1} className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">Settings</h1>
         <p className="mt-1 text-sm text-[#64748B]">Update your account password.</p>
       </div>
       <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6">

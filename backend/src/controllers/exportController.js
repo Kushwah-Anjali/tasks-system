@@ -1,3 +1,4 @@
+const { leadStatusLabel } = require("../services/leadPresentation");
 const taskService = require("../services/taskService");
 const leadService = require("../services/leadService");
 const attendanceService = require("../services/attendanceService");
@@ -76,12 +77,12 @@ const exportLeads = async (req, res) => {
     const assigneeName = assignedTo === "all" || assignedTo === "unassigned" ? null : await leadService.getLeadAssigneeName(assignedTo);
     const leadType = text(query, "leadType", "all");
     if (!["all", "Residential", "Commercial"].includes(leadType)) throw Object.assign(new Error("Invalid lead type filter."), { statusCode: 400 });
-    await sendWorkbook(res, { filename: `manager-${filenameSlug(view)}-leads-${filenameDate()}.xlsx`, sheetName: "Leads", filters: `Tab ${view}; type ${leadType}; search ${text(query, "search") || "none"}; assignee ${assignedTo === "unassigned" ? "unassigned" : assignedTo === "all" ? "all" : assigneeName || "Unavailable"}; needs review ${text(query, "needsReviewOnly", "false")}`,
+    await sendWorkbook(res, { filename: `manager-${filenameSlug(view)}-leads-${filenameDate()}.xlsx`, sheetName: "Leads", filters: `Tab ${leadStatusLabel(view)}; type ${leadType}; search ${text(query, "search") || "none"}; assignee ${assignedTo === "unassigned" ? "unassigned" : assignedTo === "all" ? "all" : assigneeName || "Unavailable"}; needs review ${text(query, "needsReviewOnly", "false")}`,
       columns: [
-        { key: "customerName", label: "Customer", width: 26 }, { key: "phone", label: "Phone", width: 16 }, { key: "alternatePhone", label: "Alternate mobile", width: 18 }, { key: "leadType", label: "Lead type", width: 18 }, { key: "nextActionOwnerName", label: "Next action owner", width: 24 },
-        { key: "status", label: "Status", width: 16 }, { key: "latestRemark", label: "Latest remark", width: 38, wrap: true },
-        { key: "age", label: "Age / duration", width: 20 }, { key: "nextFollowUp", label: "Follow-up", width: 18 },
-      ], rows: (async function* () { for await (const lead of pagedLeads(query, req.user.id)) yield { ...lead, phone: asText(lead.phone), alternatePhone: asText(lead.alternatePhone), age: lead.status === "Completed" ? `${lead.ageDays} day${lead.ageDays === 1 ? "" : "s"} duration` : `${lead.ageDays} days open`, nextFollowUp: asDate(lead.nextFollowUp) }; })() });
+        { key: "customerName", label: "Customer", width: 26 }, { key: "phone", label: "Primary phone", width: 16 }, { key: "alternatePhone", label: "Alternate phone", width: 18 }, { key: "address", label: "Address", width: 42, wrap: true }, { key: "leadType", label: "Lead type", width: 18 }, { key: "createdBy", label: "Created by", width: 24 }, { key: "assignedToName", label: "Assigned to", width: 24 },
+        { key: "status", label: "Status", width: 16 }, { key: "latestRemark", label: "Latest remark", width: 38, wrap: true }, { key: "source", label: "Lead source", width: 20 }, { key: "sourceDetail", label: "Source details", width: 24 }, { key: "sourceTeamMemberName", label: "Source team member", width: 26 }, { key: "referredBy", label: "Referred by", width: 24 }, { key: "referrerPhone", label: "Referral mobile", width: 18 }, { key: "channelPartner", label: "CP", width: 24 }, { key: "suryamitra", label: "SM", width: 24 },
+        { key: "age", label: "Age / duration", width: 20 }, { key: "nextFollowUp", label: "Next scheduled contact", width: 24 },
+      ], rows: (async function* () { for await (const lead of pagedLeads(query, req.user.id)) yield { ...lead, status: leadStatusLabel(lead.status), phone: asText(lead.phone), alternatePhone: asText(lead.alternatePhone), age: lead.status === "Completed" ? `${lead.ageDays} day${lead.ageDays === 1 ? "" : "s"} duration` : `${lead.ageDays} days open`, nextFollowUp: asDate(lead.nextFollowUp) }; })() });
   } catch (cause) { return error(res, cause); }
 };
 
@@ -181,24 +182,63 @@ const exportEmployeeLeads = async (req, res) => {
     const tab = text(req.query, "tab", "current"); const search = text(req.query, "search").trim().toLowerCase(); const leadType = text(req.query, "leadType", "all");
     if (!["current", "history"].includes(tab)) throw Object.assign(new Error("Invalid lead tab."), { statusCode: 400 });
     if (!["all", "Residential", "Commercial"].includes(leadType)) throw Object.assign(new Error("Invalid lead type filter."), { statusCode: 400 });
-    if (tab === "current") {
-      const rows = await listMyLeads(req.user, { search, leadType, limit: MAX_EXPORT_ROWS + 1, exportOnly: true });
-      await sendWorkbook(res, { filename: `my-current-leads-${filenameDate()}.xlsx`, sheetName: "Current leads", filters: `Tab current; lead type ${leadType}; search ${search || "none"}`,
-        columns: [ { key: "customerName", label: "Customer", width: 26 }, { key: "leadType", label: "Lead type", width: 18 }, { key: "leadReference", label: "Lead reference", width: 18 }, { key: "department", label: "Department", width: 20 },
-          { key: "status", label: "Lead status", width: 16 }, { key: "assignmentStatus", label: "My assignment", width: 24 }, { key: "leadDate", label: "Lead date", width: 16 }, { key: "instruction", label: "Instructions", width: 38, wrap: true } ],
-        rows: arrayRows(rows, (lead) => {
-          const assignment = lead.assignments[0];
-          const status = assignment?.type === "execution" ? ({ submitted: "Awaiting manager review", rework_requested: "Rework requested", approved: "Approved", assigned: "In progress", ended: "Ended" }[assignment.workStatus] || assignment.workStatus) : lead.needsCreatorReview && lead.reviewKind === "manager_update" ? "Awaiting manager review" : "In progress";
-          return { customerName: lead.customerName, leadType: lead.leadType, leadReference: `Lead #${lead.id}`, department: assignment?.department || lead.department, status: lead.status, assignmentStatus: status, leadDate: asDate(lead.leadDate), instruction: assignment?.instruction || "" };
-        }) });
-      return;
-    }
-    const rows = await leadService.listMyAssignmentHistoryForExport(req.user, { search, leadType, limit: MAX_EXPORT_ROWS + 1 });
-    await sendWorkbook(res, { filename: `my-assignment-history-${filenameDate()}.xlsx`, sheetName: "Assignment history", filters: `Tab history; lead type ${leadType}; search ${search || "none"}`,
-      columns: [ { key: "customerName", label: "Customer", width: 26 }, { key: "leadType", label: "Lead type", width: 18 }, { key: "leadReference", label: "Lead reference", width: 18 }, { key: "department", label: "Department", width: 20 },
-        { key: "instruction", label: "Instructions", width: 38, wrap: true }, { key: "startedAt", label: "Assigned at", width: 22 }, { key: "endedAt", label: "Ended at", width: 22 },
-        { key: "outcome", label: "Assignment outcome", width: 30 }, { key: "overallLeadStatus", label: "Lead status", width: 18 } ],
-      rows: arrayRows(rows, (item) => ({ customerName: item.customerName, leadReference: item.leadReference, department: item.department, instruction: item.instruction, startedAt: asKolkataTimestamp(item.startedAt), endedAt: asKolkataTimestamp(item.endedAt), outcome: item.outcome, overallLeadStatus: item.overallLeadStatus })) });
+    const sortBy = text(req.query, "sortBy", "customerName");
+    const sortDirection = text(req.query, "sortDirection", "asc");
+    const options = { search, leadType, sortBy, sortDirection, limit: MAX_EXPORT_ROWS + 1, exportOnly: true };
+    const rows = tab === "current"
+      ? await listMyLeads(req.user, options)
+      : await leadService.listMyAssignmentHistoryForExport(req.user, options);
+    if (rows.length > MAX_EXPORT_ROWS) throw Object.assign(new Error("This export contains more than 20,000 records. Narrow your results and try again."), { statusCode: 413 });
+    const assignmentLabel = (row) => row.historical ? row.myAssignment : ({ submitted: "Awaiting review", rework_requested: "Changes requested", approved: "Approved", assigned: "In progress", ended: "Ended" }[row.workStatus] || row.workStatus);
+    const elapsed = (days) => days == null ? "Not recorded" : `${days} ${days === 1 ? "day" : "days"}`;
+    await sendWorkbook(res, {
+      filename: `my-${tab === "current" ? "current-leads" : "assignment-history"}-${filenameDate()}.xlsx`,
+      sheetName: tab === "current" ? "Current assignments" : "My history",
+      filters: `Tab ${tab}; lead type ${leadType}; search ${search || "none"}; sort ${sortBy} ${sortDirection}`,
+      columns: [
+        { key: "customerName", label: "Customer", width: 26 },
+        { key: "phone", label: "Phone", width: 18 },
+        { key: "alternatePhone", label: "Alternate phone", width: 18 },
+        { key: "leadReference", label: "Lead reference", width: 18 },
+        { key: "address", label: "Address", width: 38, wrap: true },
+        { key: "leadType", label: "Lead type", width: 18 },
+        { key: "createdBy", label: "Created by", width: 24 },
+        { key: "assignedTo", label: "Assigned to", width: 24 },
+        { key: "myAssignment", label: "My assignment", width: 24 },
+        { key: "latestRemark", label: "Latest remark", width: 38, wrap: true },
+        { key: "source", label: "Lead source", width: 20 },
+        { key: "sourceDetail", label: "Source details", width: 24 },
+        { key: "sourceTeamMemberName", label: "Source team member", width: 26 },
+        { key: "referredBy", label: "Referred by", width: 22 },
+        { key: "referrerPhone", label: "Referrer phone", width: 18 },
+        { key: "channelPartner", label: "CP", width: 24 },
+        { key: "suryamitra", label: "SM", width: 24 },
+        { key: "dueDate", label: "Due date", width: 16 },
+        { key: "leadAge", label: "Lead age", width: 16 },
+        { key: "assignmentDuration", label: "Assignment duration", width: 20 },
+      ],
+      rows: arrayRows(rows, (row) => ({
+        customerName: row.customerName,
+        phone: asText(row.phone),
+        alternatePhone: asText(row.alternatePhone),
+        leadReference: row.leadReference,
+        address: row.address,
+        leadType: row.leadType,
+        createdBy: row.createdBy || "Not recorded",
+        assignedTo: row.assignedTo || "Not recorded",
+        myAssignment: assignmentLabel(row),
+        latestRemark: row.latestRemark,
+        source: row.source || "",
+        sourceDetail: row.sourceDetail || "",
+        sourceTeamMemberName: row.sourceTeamMemberName || "",
+        referredBy: row.referredBy,
+        channelPartner: row.channelPartner,
+        suryamitra: row.suryamitra,
+        dueDate: row.dueDate ? asDate(row.dueDate) : "Not set",
+        leadAge: elapsed(row.ageDays),
+        assignmentDuration: elapsed(row.assignmentDurationDays),
+      })),
+    });
   } catch (cause) { return error(res, cause); }
 };
 

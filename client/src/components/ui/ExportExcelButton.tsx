@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Download, LoaderCircle } from "lucide-react";
 import api from "../../services/api";
-import { showToast } from "../../utils/toast";
+import { safeResultMessage, showResultDialog } from "../../utils/resultDialog";
 import AppModal from "./AppModal";
 
 interface ExportExcelButtonProps {
@@ -9,9 +9,10 @@ interface ExportExcelButtonProps {
   params: object;
   disabled?: boolean;
   label?: string;
+  compactLabel?: string;
 }
 
-export default function ExportExcelButton({ endpoint, params, disabled = false, label = "Export Excel" }: ExportExcelButtonProps) {
+export default function ExportExcelButton({ endpoint, params, disabled = false, label = "Export Excel", compactLabel }: ExportExcelButtonProps) {
   const [running, setRunning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState("");
@@ -19,11 +20,13 @@ export default function ExportExcelButton({ endpoint, params, disabled = false, 
 
   const download = async () => {
     if (runningRef.current || disabled) return;
+    const requestedFrom = window.location.href;
     runningRef.current = true;
     setRunning(true);
     setError("");
     try {
       const response = await api.get<Blob>(endpoint, { params, responseType: "blob" });
+      if (window.location.href !== requestedFrom) return;
       const contentType = String(response.headers["content-type"] || "");
       if (!contentType.includes("spreadsheetml.sheet")) {
         const detail = await new Response(response.data).json().catch(() => null) as { message?: string } | null;
@@ -40,8 +43,15 @@ export default function ExportExcelButton({ endpoint, params, disabled = false, 
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setConfirmOpen(false);
-      showToast("Download started");
+      window.setTimeout(() => {
+        void showResultDialog({
+          icon: "success",
+          title: "Download started",
+          message: "Your Excel download has started.",
+        });
+      }, 0);
     } catch (cause) {
+      if (window.location.href !== requestedFrom) return;
       let message = cause instanceof Error ? cause.message : "Unable to generate this Excel file. Please try again.";
       if (cause && typeof cause === "object" && "response" in cause) {
         const response = (cause as { response?: { data?: Blob } }).response;
@@ -50,7 +60,13 @@ export default function ExportExcelButton({ endpoint, params, disabled = false, 
           if (detail?.message) message = detail.message;
         }
       }
+      message = safeResultMessage(message, "Unable to generate this Excel file. Please try again.");
       setError(message);
+      void showResultDialog({
+        icon: "error",
+        title: "Download failed",
+        message,
+      });
     } finally {
       runningRef.current = false;
       setRunning(false);
@@ -63,10 +79,10 @@ export default function ExportExcelButton({ endpoint, params, disabled = false, 
 
   return (
     <div className="min-w-0 max-w-full">
-      <button type="button" onClick={() => { setError(""); setConfirmOpen(true); }} disabled={disabled || running}
+      <button type="button" aria-label={label} title={label} onClick={() => { setError(""); setConfirmOpen(true); }} disabled={disabled || running}
         className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800 transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">
         {running ? <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4 shrink-0" aria-hidden="true" />}
-        <span className="whitespace-normal text-left">{running ? "Preparing Excel…" : label}</span>
+        <span className="whitespace-normal text-left">{running ? "Preparing Excel…" : <>{compactLabel && <span className="sm:hidden">{compactLabel}</span>}<span className={compactLabel ? "hidden sm:inline" : ""}>{label}</span></>}</span>
       </button>
       <AppModal
         open={confirmOpen}

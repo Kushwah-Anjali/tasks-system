@@ -37,7 +37,7 @@ test("create validation requires complete Indian mobile numbers and accepts opti
 });
 
 test("required create text is trimmed and blank values, invalid dates, and unsupported options are rejected", () => {
-  const create = { customerName: " A ", phone: "9876543210", address: " Somewhere ", source: "Other", leadType: "Commercial", leadDate: "2026-11-23", initialRemark: " Call " };
+  const create = { customerName: " A ", phone: "9876543210", address: " Somewhere ", leadType: "Commercial", leadDate: "2026-11-23", initialRemark: " Call " };
   const cleaned = policy.validateCreateLead(create);
   assert.equal(cleaned.customerName, "A"); assert.equal(cleaned.address, "Somewhere"); assert.equal(cleaned.initialRemark, "Call");
   for (const field of ["customerName", "address", "initialRemark"]) {
@@ -48,8 +48,48 @@ test("required create text is trimmed and blank values, invalid dates, and unsup
   assert.throws(() => policy.validateCreateLead({ ...create, source: "A made up source" }), /valid lead source/);
   assert.throws(() => policy.validateCreateLead({ ...create, referredBy: "x".repeat(101) }), /100 characters/);
   assert.throws(() => policy.validateCreateLead({ ...create, channelPartner: "x".repeat(161) }), /160 characters/);
-  assert.throws(() => policy.validateCreateLead({ ...create, nextFollowUp: "2026-02-30" }), /valid next follow-up date/);
-  assert.throws(() => policy.validateCreateLead({ ...create, nextFollowUp: "2026-11-22" }), /before the lead date/);
+  assert.throws(() => policy.validateCreateLead({ ...create, nextFollowUp: "2026-02-30" }), { code: "LEGACY_SCHEDULING_DISABLED" });
+  assert.throws(() => policy.validateCreateLead({ ...create, nextFollowUp: "2026-11-22" }), { code: "LEGACY_SCHEDULING_DISABLED" });
+});
+
+test("Lead Source is optional, normalized, and rejects orphan source fields", () => {
+  const create = { customerName: "A", phone: "9876543210", address: "Somewhere", leadType: "Residential", leadDate: policy.todayInKolkata(), initialRemark: "Call" };
+  for (const source of [undefined, null, "", "   "]) assert.equal(policy.validateCreateLead({ ...create, ...(source === undefined ? {} : { source }) }).source, null);
+  assert.throws(() => policy.validateCreateLead({ ...create, source: "  ", channelPartner: "Stale CP" }), { field: "source" });
+  assert.throws(() => policy.validateCreateLead({ ...create, source: null, sourceDetail: "Phone" }), { field: "source" });
+  assert.equal(policy.validateCreateLead({ ...create, source: "Channel Sales ", channelPartner: "x" }).channelPartner, "x");
+});
+
+test("Referral requires a name and valid referral mobile number", () => {
+  const create = { customerName: "A", phone: "9876543210", address: "Somewhere", leadType: "Residential", leadDate: policy.todayInKolkata(), initialRemark: "Call", source: "Referral" };
+  assert.throws(() => policy.validateCreateLead(create), { field: "referredBy", message: "Referral name is required." });
+  assert.throws(() => policy.validateCreateLead({ ...create, referredBy: "Riya" }), { field: "referrerPhone", message: "Enter a valid 10-digit referrer mobile number." });
+  assert.throws(() => policy.validateCreateLead({ ...create, referredBy: "Riya", referrerPhone: "1234567890" }), { field: "referrerPhone" });
+  const valid = policy.validateCreateLead({ ...create, referredBy: " Riya ", referrerPhone: "9876543211" });
+  assert.equal(valid.referredBy, "Riya"); assert.equal(valid.referrerPhone, "9876543211");
+  assert.throws(() => policy.validateCreateLead({ ...create, referredBy: "Riya", referrerPhone: "9876543211", suryamitra: "stale" }), { field: "source" });
+});
+
+test("Channel Sales allows CP and SM independently and trims names", () => {
+  const create = { customerName: "A", phone: "9876543210", address: "Somewhere", leadType: "Residential", leadDate: policy.todayInKolkata(), initialRemark: "Call", source: "Channel Sales" };
+  for (const fields of [{}, { channelPartner: "CP" }, { suryamitra: "SM" }, { channelPartner: " CP ", suryamitra: " SM " }]) {
+    const result = policy.validateCreateLead({ ...create, ...fields });
+    assert.equal(result.channelPartner, fields.channelPartner?.trim() || "");
+    assert.equal(result.suryamitra, fields.suryamitra?.trim() || "");
+  }
+  assert.throws(() => policy.validateCreateLead({ ...create, referredBy: "Riya" }), { field: "source" });
+  assert.throws(() => policy.validateCreateLead({ ...create, channelPartner: "x".repeat(161) }), /160 characters/);
+});
+
+test("Team Member and Other sources require their own selections and reject conflicts", () => {
+  const create = { customerName: "A", phone: "9876543210", address: "Somewhere", leadType: "Residential", leadDate: policy.todayInKolkata(), initialRemark: "Call" };
+  assert.throws(() => policy.validateCreateLead({ ...create, source: "Team Member" }), { field: "sourceTeamMemberId" });
+  assert.throws(() => policy.validateCreateLead({ ...create, source: "Team Member", sourceTeamMemberId: "abc" }), { field: "sourceTeamMemberId" });
+  assert.equal(policy.validateCreateLead({ ...create, source: "Team Member", sourceTeamMemberId: "9" }).sourceTeamMemberId, 9);
+  assert.throws(() => policy.validateCreateLead({ ...create, source: "Other" }), { field: "sourceDetail" });
+  for (const sourceDetail of policy.OTHER_SOURCE_DETAILS) assert.equal(policy.validateCreateLead({ ...create, source: "Other", sourceDetail }).sourceDetail, sourceDetail);
+  assert.throws(() => policy.validateCreateLead({ ...create, source: "Other", sourceDetail: "Email" }), { field: "sourceDetail" });
+  assert.throws(() => policy.validateCreateLead({ ...create, source: "Other", sourceDetail: "Phone", channelPartner: "stale" }), { field: "source" });
 });
 
 test("locked customer fields and actor IDs are rejected by the CP/SM allowlist", () => {

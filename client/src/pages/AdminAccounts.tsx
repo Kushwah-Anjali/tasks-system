@@ -10,7 +10,6 @@ import { createManagedAccount, getManagedAccounts, resetManagedAccountPassword, 
 import { getDepartments } from "../services/departmentService";
 import type { Department } from "../types/department";
 import { getCurrentUser } from "../utils/authStorage";
-import { showToast } from "../utils/toast";
 
 type StatusFilter = "all" | "active" | "inactive";
 const errorText = (error: unknown, fallback: string) => {
@@ -162,9 +161,8 @@ export default function AdminAccounts() {
     try {
       await setManagedAccountActive(account.id, becomingActive);
       setAccounts((current) => current.map((item) => item.id === account.id ? { ...item, is_active: becomingActive ? 1 : 0 } : item));
-      // The shared API response handler shows success after the server confirms the change.
-    } catch (error) {
-      showToast(errorText(error, "Could not update this account. Please try again."), "error");
+    } catch {
+      // The shared API response handler displays the safe failure result.
     } finally { setPendingId(null); }
   };
 
@@ -217,7 +215,6 @@ export default function AdminAccounts() {
       setResetCurrentPassword("");
       setResetNewPassword("");
       setResetConfirmPassword("");
-      // The shared API response handler confirms the reset without displaying the new secret.
     } catch (error) {
       setResetError(errorText(error, "Unable to reset this account password."));
     } finally {
@@ -232,7 +229,7 @@ export default function AdminAccounts() {
     <AdminLayout user={user}>
       <div className="min-w-0">
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-          <div><h1 className="text-xl font-bold tracking-tight sm:text-2xl">Account management</h1><p className="mt-1 text-sm text-slate-600">Manage manager and employee access.</p></div>
+          <div><h1 id="admin-accounts-heading" tabIndex={-1} className="text-xl font-bold tracking-tight sm:text-2xl">Account management</h1><p className="mt-1 text-sm text-slate-600">Manage manager and employee access.</p></div>
           <button ref={addButtonRef} type="button" onClick={() => openDialog(role)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"><Plus className="h-4 w-4" /> Add {role === "manager" ? "Manager" : "Employee"}</button>
         </div>
 

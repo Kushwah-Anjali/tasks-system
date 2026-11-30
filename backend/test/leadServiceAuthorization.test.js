@@ -11,10 +11,126 @@ const loadServiceWithDb = (query) => {
     async beginTransaction() {}, async commit() {}, async rollback() { rolledBack = true; }, release() {},
     async query(sql, params) { calls.push({ sql, params }); return [await query(sql, params)]; },
   };
-  require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { promise: () => ({ getConnection: async () => connection }) } };
+  require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { promise: () => ({ getConnection: async () => connection, query: async (sql, params) => [await query(sql, params)] }) } };
   delete require.cache[servicePath];
   return { service: require(servicePath), calls, didRollback: () => rolledBack };
 };
+
+test("team member source directory returns only active eligible account fields", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    assert.match(sql, /u\.role IN \('employee', 'manager'\)/);
+    assert.match(sql, /u\.status = 'approved' AND u\.is_active = 1/);
+    assert.match(sql, /e\.user_id IS NOT NULL/);
+    assert.doesNotMatch(sql, /password|session/i);
+    return [{ id: 9, fullName: "Sam Person", email: "sam@example.test", role: "employee", department: "Sales", password: "secret" }];
+  });
+  const members = await service.getLeadSourceMembers();
+  assert.deepEqual(members, [{ id: 9, fullName: "Sam Person", email: "sam@example.test", role: "employee", department: "Sales" }]);
+  assert.deepEqual(Object.keys(members[0]).sort(), ["department", "email", "fullName", "id", "role"]);
+  assert.equal(calls.length, 0);
+});
+
+test("Team Member source account is revalidated before lead insertion", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT id FROM leads WHERE created_by_user_id")) return [];
+    if (sql.includes("FROM departments WHERE LOWER(TRIM(name)) = 'sales'")) return [{ id: 3, name: "Sales" }];
+    if (sql.includes("SELECT u.id FROM users u WHERE u.id = ?")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  await assert.rejects(service.createLead({
+    customerName: "Source customer", phone: "9876543210", address: "Address", source: "Team Member", sourceTeamMemberId: 999,
+    leadType: "Residential", leadDate: require("../src/services/leadPolicy").todayInKolkata(), initialRemark: "Initial",
+  }, { id: 1, role: "manager" }, "source_member_invalid_1"), { code: "INVALID_SOURCE_MEMBER", field: "sourceTeamMemberId" });
+  assert.equal(calls.some(({ sql }) => sql.startsWith("INSERT INTO leads")), false);
+});
+
+test("new non-Channel Sales leads reject later CP/SM fill while legacy leads retain the locked fill-once path", async () => {
+  const lead = { id: 25, status: "Pending", source: "Referral", source_schema_version: 2, channel_partner: null, suryamitra: null, created_by_user_id: 1 };
+  const rejected = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ ...lead }];
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  await assert.rejects(rejected.service.updateBusinessDetails("25", { channelPartner: "Late CP" }, { id: 1, role: "manager" }, "new_source_fill_123"), { code: "SOURCE_FIELD_NOT_ALLOWED" });
+  assert.equal(rejected.calls.some(({ sql }) => sql.startsWith("UPDATE leads SET channel_partner")), false);
+
+  const legacyLead = { ...lead, source: null, source_schema_version: null, channel_partner: null, suryamitra: "Existing SM" };
+  const updatedLeadRow = { id: 25, customer_name: "Customer", customer_phone: "9876543210", address: "Address", source: null, source_detail: null, source_team_member_user_id: null, source_schema_version: null, referred_by: null, referrer_phone: null, channel_partner: "Legacy CP", suryamitra: "Existing SM", lead_type: "Residential", lead_date: "2026-01-01", status: "Pending", initial_remark: "Initial", latest_remark: "Initial", created_by_user_id: 1, created_at: new Date(), creator_name: "Manager", schedule_review_count: 0, version: 2 };
+  const legacy = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ ...legacyLead }];
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key")) return [];
+    if (sql.startsWith("UPDATE leads SET channel_partner = ?")) return { affectedRows: 1 };
+    if (sql.startsWith("INSERT INTO lead_activities")) return { insertId: 1 };
+    if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ ...updatedLeadRow }];
+    if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities a")) return [];
+    if (sql.includes("FROM lead_sales_followups s")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const result = await legacy.service.updateBusinessDetails("25", { channelPartner: " Legacy CP " }, { id: 1, role: "manager" }, "legacy_source_fill_123");
+  assert.equal(result.channelPartner, "Legacy CP");
+  const cpWrite = legacy.calls.find(({ sql }) => sql.startsWith("UPDATE leads SET channel_partner = ?"));
+  assert.deepEqual(cpWrite.params, ["Legacy CP", 25]);
+  assert.doesNotMatch(cpWrite.sql, /suryamitra\s*=/i, "filling CP must not rewrite the existing SM field");
+});
+
+test("a saved CP/SM name cannot be replaced or cleared and writes lock the lead row first", async () => {
+  const calls = [];
+  const { service } = loadServiceWithDb(async (sql) => {
+    calls.push(sql);
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 25, status: "Follow-up", source: "Channel Sales", source_schema_version: 2, channel_partner: "Saved CP", suryamitra: null, created_by_user_id: 1 }];
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  await assert.rejects(service.updateBusinessDetails("25", { channelPartner: "Replacement CP" }, { id: 1, role: "manager" }, "cp_replace_123"), { code: "FIELD_LOCKED", field: "channelPartner" });
+  await assert.rejects(service.updateBusinessDetails("25", { channelPartner: "" }, { id: 1, role: "manager" }, "cp_clear_123"), { code: "FIELD_LOCKED", field: "channelPartner" });
+  assert.equal(calls.filter((sql) => sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")).length, 2);
+  assert.equal(calls.some((sql) => sql.startsWith("UPDATE leads SET channel_partner")), false);
+});
+
+test("every lead mutation rejects a completed lead with the shared read-only error", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 25, status: "Completed" }];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const expected = { statusCode: 409, code: "LEAD_COMPLETED", message: "This lead is completed and can no longer be changed." };
+  const manager = { id: 1, role: "manager" };
+  const employee = { id: 2, role: "employee" };
+  const mutations = [
+    () => service.updateBusinessDetails("25", { channelPartner: "CP" }, manager, "terms_request_123"),
+    () => service.assignSalesLead("25", { assigneeId: 3 }, manager, "sales_request_123"),
+    () => service.assignExecution("25", { employeeId: 3, instruction: "Work" }, manager, "execution_request_123"),
+    () => service.reviewExecutionAssignment("25", 7, { decision: "approve", expectedVersion: 1 }, manager, "review_request_123"),
+    () => service.submitEmployeeUpdate("25", { remark: "Update" }, employee, 7, "submission_request_123"),
+    () => service.reviewEmployeeUpdate("25", 7, { decision: "acknowledge", expectedVersion: 1, updateActivityId: 9 }, manager, "update_review_request_123"),
+    () => service.setManagerLeadStatus("25", { status: "Cancelled", remark: "Reason" }, manager, "status_request_123"),
+    () => service.returnFinalToSales("25", { assigneeId: 3, instruction: "Follow up" }, manager, "return_request_123"),
+    () => service.completeLead("25", { completionRemark: "Done" }, manager, "complete_request_123"),
+    () => service.scheduleLeadFollowup("25", { action: "call", date: "2099-01-01" }, manager, null, "schedule_request_123"),
+    () => service.scheduleLeadFollowup("25", { action: "call", date: "2099-01-01" }, employee, 7, "employee_schedule_request_123"),
+    () => service.completeSalesFollowup("25", 8, { outcome: "Done" }, employee, 7, "outcome_request_123"),
+    () => service.cancelSalesFollowup("25", 8, { reason: "Reason" }, manager, "cancel_schedule_request_123"),
+  ];
+  for (const mutate of mutations) await assert.rejects(mutate(), expected);
+  assert.equal(calls.filter(({ sql }) => sql.startsWith("DELETE FROM")).length, 0);
+  assert.equal(calls.filter(({ sql }) => sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")).length, mutations.length);
+});
+
+test("completed leads can be permanently deleted by managers only", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 25, status: "Completed" }];
+    if (sql.includes("SELECT id FROM lead_assignments")) return [];
+    if (sql.includes("SELECT id FROM lead_sales_followups")) return [];
+    if (sql.startsWith("DELETE FROM leads")) return { affectedRows: 1 };
+    if (sql.startsWith("DELETE FROM")) return { affectedRows: 0 };
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  await assert.rejects(service.deleteLead("25", { id: 9, role: "employee" }), { code: "FORBIDDEN" });
+  await assert.rejects(service.deleteLead("25", { id: 10, role: "admin" }), { code: "FORBIDDEN" });
+  await service.deleteLead("25", { id: 1, role: "manager" });
+  assert.equal(calls.filter(({ sql }) => sql.startsWith("DELETE FROM leads")).length, 1);
+});
 
 test("lead deletion is manager-only and rolls back if a child deletion fails", async () => {
   const { service, calls, didRollback } = loadServiceWithDb(async (sql) => {
@@ -48,20 +164,93 @@ test("creation rejects an inactive or non-Sales assignee using employee profile 
   assert.match(eligibilityQuery, /u\.is_active\s*=\s*1/);
 });
 
-test("execution batch rejects an inactive employee without assigning anyone", async () => {
+test("execution assignment rejects an inactive employee without assigning anyone", async () => {
   const { service, calls } = loadServiceWithDb(async (sql) => {
     if (sql.includes("SELECT l.*")) return [{ id: 5, status: "Final", final_confirmed_at: null, assigned_to_user_id: null, current_department_id: 3 }];
     if (sql.includes("SELECT a.*")) return [];
     if (sql.includes("SELECT id FROM lead_activities")) return [];
-    if (sql.includes("FROM users u") && sql.includes("WHERE u.id IN (?)")) return [];
+    if (sql.includes("FROM users u") && sql.includes("WHERE u.id = ?")) return [];
     throw new Error(`Unexpected query ${sql}`);
   });
-  await assert.rejects(service.startOrReassignExecution("5", { employeeIds: [88], instruction: "Start installation" }, { id: 1, role: "manager" }, "request_456"), { code: "INVALID_ASSIGNEES" });
-  const eligibilityQuery = calls.find(({ sql }) => sql.includes("WHERE u.id IN (?)")).sql;
+  await assert.rejects(service.assignExecution("5", { employeeId: 88, instruction: "Start installation" }, { id: 1, role: "manager" }, "request_456"), { code: "INVALID_ASSIGNEES" });
+  const eligibilityQuery = calls.find(({ sql }) => sql.includes("WHERE u.id = ?")).sql;
   assert.match(eligibilityQuery, /u\.status\s*=\s*'approved'/);
   assert.match(eligibilityQuery, /u\.is_active\s*=\s*1/);
   assert.match(eligibilityQuery, /u\.role='employee'/);
   assert.equal(calls.some(({ sql }) => sql.startsWith("INSERT INTO lead_assignments")), false);
+});
+
+test("a second execution assignment is rejected while another employee is active", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 5, status: "Working", version: 3 }];
+    if (sql.includes("SELECT a.*") && sql.includes("a.ended_at IS NULL")) return [{ id: 70, assignment_type: "execution", work_status: "assigned", ended_at: null }];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  await assert.rejects(service.assignExecution("5", { employeeId: 88 }, { id: 1, role: "manager" }, "second_employee_123"), { code: "ACTIVE_EXECUTION_ASSIGNMENT" });
+  assert.equal(calls.some(({ sql }) => sql.includes("FROM users u")), false, "the active-work guard rejects before employee selection");
+  assert.equal(calls.some(({ sql }) => sql.startsWith("INSERT INTO lead_assignments")), false);
+});
+
+test("cancelled leads reject normal edits and submissions", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 25, status: "Cancelled" }];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const expected = { statusCode: 409, code: "LEAD_CANCELLED", message: "This lead is cancelled and can no longer be changed." };
+  await assert.rejects(service.assignExecution("25", { employeeId: 3 }, { id: 1, role: "manager" }, "cancelled_assign_123"), expected);
+  await assert.rejects(service.submitEmployeeUpdate("25", { remark: "Attempt" }, { id: 2, role: "employee" }, 7, "cancelled_submission_123"), expected);
+  assert.equal(calls.filter(({ sql }) => sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")).length, 2);
+});
+
+test("schedule acknowledgements are event-scoped and idempotent across managers", async () => {
+  const events = [
+    { id: 50, schedule_id: 44, lead_id: 25, event_type: "outcome", actor_user_id: 2, actor_name: "Employee", action: "visit", new_date: "2026-11-30", new_time: "10:00", created_at: "2026-11-30 04:00:00", manager_acknowledged_at: null, manager_acknowledged_by_user_id: null, manager_acknowledged_by: null, review_close_reason: null },
+    { id: 51, schedule_id: 44, lead_id: 25, event_type: "changed", actor_user_id: 2, actor_name: "Employee", action: "call", previous_date: "2026-11-30", new_date: "2026-12-01", created_at: "2026-11-30 04:01:00", manager_acknowledged_at: null, manager_acknowledged_by_user_id: null, manager_acknowledged_by: null, review_close_reason: null },
+  ];
+  const { service, calls } = loadServiceWithDb(async (sql, params) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 25, status: "Follow-up" }];
+    if (sql.includes("SELECT id, schedule_id, manager_acknowledged_at")) return events.filter((event) => event.id === Number(params[0]) && event.lead_id === Number(params[1]));
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key")) return [];
+    if (sql.includes("SELECT id FROM lead_sales_followup_events WHERE request_key")) return [];
+    if (sql.startsWith("UPDATE lead_sales_followup_events SET manager_acknowledged_by_user_id")) {
+      const event = events.find((item) => item.id === Number(params[1]));
+      event.manager_acknowledged_by_user_id = params[0]; event.manager_acknowledged_at = "2026-11-30 04:02:00"; event.manager_acknowledged_by = "Manager One";
+      return { affectedRows: 1 };
+    }
+    if (sql.startsWith("UPDATE notifications SET is_read = 1")) return { affectedRows: 1 };
+    if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ id: 25, status: "Follow-up", created_at: "2026-11-01 00:00:00", lead_date: "2026-11-01", version: 8, schedule_review_count: events.filter((event) => !event.manager_acknowledged_at && !event.review_close_reason).length }];
+    if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities a")) return [];
+    if (sql.includes("FROM lead_sales_followups s")) return [{ id: 44, lead_id: 25, action: "call", scheduled_date: "2026-11-30", status: "completed", version: 2 }];
+    if (sql.includes("FROM lead_sales_followup_events e LEFT JOIN users actor")) return events;
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const firstReview = await service.acknowledgeSalesFollowupEvent("25", 50, { id: 1, role: "manager" }, "ack_schedule_event_50");
+  assert.equal(firstReview.scheduleReviewCount, 1, "reviewing one of two events reduces the count by one");
+  assert.equal(firstReview.schedules[0].events.find((event) => event.id === 50).acknowledgedBy, "Manager One");
+  assert.equal(firstReview.schedules[0].events.find((event) => event.id === 51).acknowledged, false, "the sibling event remains pending");
+  const noticeUpdate = calls.find(({ sql }) => sql.startsWith("UPDATE notifications SET is_read = 1"));
+  assert.deepEqual(noticeUpdate.params, [25, "%reviewScheduleId=50&scheduleId=44%"], "only the notification linked to this event and schedule is resolved");
+  const secondReview = await service.acknowledgeSalesFollowupEvent("25", 50, { id: 3, role: "manager" }, "ack_schedule_event_50_race");
+  assert.equal(secondReview.scheduleReviewCount, 1);
+  assert.equal(calls.filter(({ sql }) => sql.startsWith("UPDATE lead_sales_followup_events SET manager_acknowledged_by_user_id")).length, 1, "a second manager receives the existing review state without duplicate history");
+});
+
+test("stale schedule acknowledgement after completion returns the system-closed state unchanged", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ id: 25, status: "Completed" }];
+    if (sql.includes("SELECT id, schedule_id, manager_acknowledged_at")) return [{ id: 50, schedule_id: 44, manager_acknowledged_at: null, review_close_reason: "lead_completed" }];
+    if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ id: 25, status: "Completed", completed_at: "2026-11-30 04:00:00", created_at: "2026-11-01 00:00:00", lead_date: "2026-11-01", version: 9, schedule_review_count: 0 }];
+    if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities a")) return [];
+    if (sql.includes("FROM lead_sales_followups s")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const result = await service.acknowledgeSalesFollowupEvent("25", 50, { id: 1, role: "manager" }, "stale_completed_ack_123");
+  assert.equal(result.status, "Completed");
+  assert.equal(calls.some(({ sql }) => sql.startsWith("UPDATE lead_sales_followup_events")), false, "completion resolution is not overwritten as manager-reviewed");
 });
 
 test("employee update submission is current-assignment scoped and does not update business status", async () => {
@@ -131,4 +320,107 @@ test("another employee and manager cannot read an employee's assignment history"
   });
   await assert.rejects(service.getMyAssignmentHistory("5", "7", { id: 99, role: "employee" }), { code: "NOT_FOUND" });
   await assert.rejects(service.getMyAssignmentHistory("5", "7", { id: 1, role: "manager" }), { code: "FORBIDDEN" });
+});
+
+test("employee current lead rows retain assignment ownership and only linked activity", async () => {
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT a.id AS assignment_id")) return [{
+      assignment_id: 41, lead_id: 5, user_id: 42, assignment_type: "sales", work_status: "submitted",
+      instruction: "Call on Monday", latest_update: "Employee update", submitted_at: "2026-03-02 10:00:00",
+      reviewed_at: "2026-03-03 10:00:00", review_instruction: "Manager feedback",
+      started_at: "2026-03-01 09:00:00", ended_at: null, ended_reason: null,
+      customer_name: "Customer A", customer_phone: "9876543210", customer_alternate_phone: "9876543211",
+      address: "Address A", referred_by: "Referrer", referrer_phone: "9876543212",
+      channel_partner: "Partner", suryamitra: "Suryamitra", lead_type: "Residential",
+      lead_date: "2026-03-01", created_at: "2026-03-01 08:00:00", completed_at: null,
+      status: "Follow-up", creator_name: "Manager One", employee_name: "Sunny",
+    }];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities h")) return [{
+      id: 90, matched_assignment_id: 41, actor_user_id: 1, actor_name: "Manager One",
+      event_type: "manager_update_returned", message: "Manager feedback",
+      metadata: JSON.stringify({ assignmentId: 41 }), created_at: "2026-03-03 10:00:00",
+    }];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const response = await service.listMyLeads(
+    { id: 42, role: "employee" },
+    { page: 1, pageSize: 10, sortBy: "customerName", sortDirection: "asc" }
+  );
+  assert.equal(response.total, 1);
+  assert.equal(response.rows[0].assignmentId, 41);
+  assert.equal(response.rows[0].assignedTo, "Sunny");
+  assert.equal(response.rows[0].createdBy, "Manager One");
+  assert.equal(response.rows[0].latestRemark, "Manager feedback");
+  assert.equal(response.rows[0].dueDate, null);
+  assert.equal(response.rows[0].phone, "9876543210");
+  assert.equal(response.rows[0].referrerPhone, "9876543212");
+  const assignmentQuery = calls.find(({ sql }) => sql.includes("SELECT a.id AS assignment_id"));
+  assert.match(assignmentQuery.sql, /a\.user_id = \?/);
+  assert.equal(assignmentQuery.params[0], 42);
+  const activityQuery = calls.find(({ sql }) => sql.includes("FROM lead_activities h"));
+  assert.deepEqual(activityQuery.params, [42, 41, 5], "activity retrieval is constrained to the employee's assignment and lead");
+});
+
+test("employee lead sorting is applied before server pagination", async () => {
+  const assignments = Array.from({ length: 12 }, (_, index) => {
+    const number = 12 - index;
+    return {
+      assignment_id: number + 100, lead_id: number, user_id: 42, assignment_type: "sales",
+      work_status: "assigned", instruction: null, started_at: "2026-01-01 09:00:00",
+      customer_name: `Customer ${number}`, customer_phone: "9876543210", customer_alternate_phone: null,
+      address: "Address", lead_type: "Commercial", lead_date: "2026-01-01",
+      created_at: "2026-01-01 08:00:00", status: "Follow-up", employee_name: "Employee",
+    };
+  });
+  const { service } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT a.id AS assignment_id")) return assignments;
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities h")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const response = await service.listMyLeads({ id: 42, role: "employee" }, {
+    page: 2, pageSize: 10, sortBy: "customerName", sortDirection: "asc",
+  });
+  assert.equal(response.total, 12);
+  assert.deepEqual(response.rows.map((row) => row.customerName), ["Customer 11", "Customer 12"]);
+});
+
+test("employee history list presents each owned assignment with its own owner and due-date fallback", async () => {
+  const assignment = {
+    id: 7, lead_id: 5, user_id: 42, assignment_type: "execution", work_status: "ended",
+    instruction: "Install equipment", started_at: "2026-01-01 09:00:00", ended_at: "2026-01-03 10:00:00",
+    ended_reason: "Finished", customer_name: "History customer", customer_phone: "9876543210",
+    customer_alternate_phone: null, address: "History address", referred_by: "Referrer",
+    referrer_phone: "9876543212", channel_partner: "Partner", suryamitra: null,
+    lead_type: "Commercial", lead_date: "2025-12-01", lead_status: "Working",
+    lead_created_at: "2025-12-01 09:00:00", lead_completed_at: null, creator_name: "Manager",
+    employee_name: "Historical owner", assigned_by_user_id: 1, assigned_by_name: "Manager",
+  };
+  const secondPeriod = {
+    ...assignment,
+    id: 8,
+    instruction: "Second period",
+    started_at: "2026-02-01 09:00:00",
+    ended_at: "2026-02-03 10:00:00",
+  };
+  const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT a.*, l.customer_name")) return [assignment, secondPeriod];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities h")) return [];
+    if (sql.includes("FROM lead_sales_followups s")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const response = await service.listMyAssignmentHistory({ id: 42, role: "employee" }, {
+    page: 1, pageSize: 10, sortBy: "customerName", sortDirection: "asc",
+  });
+  assert.equal(response.rows.length, 2);
+  assert.equal(response.rows[0].leadId, 5);
+  assert.deepEqual(response.rows.map((row) => row.assignmentId), [7, 8], "repeat assignments on one lead remain distinct");
+  assert.equal(response.rows[0].assignedTo, "Historical owner");
+  assert.equal(response.rows[0].createdBy, "Manager");
+  assert.equal(response.rows[0].dueDate, null);
+  assert.equal(response.rows[0].historical, true);
+  const historyQuery = calls.find(({ sql }) => sql.includes("SELECT a.*, l.customer_name"));
+  assert.deepEqual(historyQuery.params, [42]);
 });

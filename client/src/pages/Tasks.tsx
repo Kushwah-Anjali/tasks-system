@@ -22,6 +22,7 @@ import {
 } from "../services/taskService";
 import type { Task, TaskAssignee } from "../types/task";
 import { getCurrentUser } from "../utils/authStorage";
+import { readRouteListState, saveRouteListState } from "../utils/routeListState";
 
 interface PageMessage {
     type: "success" | "error";
@@ -32,20 +33,21 @@ const DEFAULT_SORT: SortingState = [{ id: "due_date", desc: false }];
 
 export default function Tasks() {
     const user = getCurrentUser();
+    const [savedListState] = useState(() => readRouteListState("manager-tasks-list", { search: "", priority: "all" as TaskPriorityFilter, view: "active" as "active" | "completed", scope: "all" as "all" | "assigned" | "created", assignedTo: "" as number | "", pageIndex: 0, pageSize: 10 as 10 | 25 | 50, sorting: DEFAULT_SORT }));
     const [tasks, setTasks] = useState<Task[]>([]);
     const [totalCount, setTotalCount] = useState(0);
     const [assignedTaskCount, setAssignedTaskCount] = useState(0);
     const [createdTaskCount, setCreatedTaskCount] = useState(0);
-    const [search, setSearch] = useState("");
-    const [priority, setPriority] = useState<TaskPriorityFilter>("all");
-    const [view, setView] = useState<"active" | "completed">("active");
-    const [scope, setScope] = useState<"all" | "assigned" | "created">("all");
-    const [assignedTo, setAssignedTo] = useState<number | "">("");
+    const [search, setSearch] = useState(savedListState.search);
+    const [priority, setPriority] = useState<TaskPriorityFilter>(savedListState.priority);
+    const [view, setView] = useState<"active" | "completed">(savedListState.view);
+    const [scope, setScope] = useState<"all" | "assigned" | "created">(savedListState.scope);
+    const [assignedTo, setAssignedTo] = useState<number | "">(savedListState.assignedTo);
     const [assignees, setAssignees] = useState<TaskAssignee[]>([]);
     const [isLoadingAssignees, setIsLoadingAssignees] = useState(true);
-    const [pageIndex, setPageIndex] = useState(0);
-    const [pageSize, setPageSize] = useState<10 | 25 | 50>(10);
-    const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORT);
+    const [pageIndex, setPageIndex] = useState(savedListState.pageIndex);
+    const [pageSize, setPageSize] = useState<10 | 25 | 50>(savedListState.pageSize);
+    const [sorting, setSorting] = useState<SortingState>(savedListState.sorting);
     const [settledQueryKey, setSettledQueryKey] = useState("");
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -69,6 +71,8 @@ export default function Tasks() {
         sortDirection: sort.desc ? "desc" : "asc",
     }), [assignedTo, pageIndex, pageSize, priority, scope, search, sort.desc, sort.id, view]);
     const requestKey = useMemo(() => JSON.stringify(requestQuery), [requestQuery]);
+
+    useEffect(() => { saveRouteListState("manager-tasks-list", { search, priority, view, scope, assignedTo, pageIndex, pageSize, sorting }); }, [assignedTo, pageIndex, pageSize, priority, scope, search, sorting, view]);
 
     const currentUserId = user?.id;
     const fetchPersonalCounts = useCallback(async () => {
@@ -97,7 +101,7 @@ export default function Tasks() {
                     setCreatedTaskCount(counts.created);
                 }
                 const lastValidPage = Math.max(0, Math.ceil(result.total / pageSize) - 1);
-                if (result.total > 0 && result.tasks.length === 0 && pageIndex > lastValidPage) {
+                if (pageIndex > lastValidPage) {
                     setPageIndex(lastValidPage);
                     return;
                 }
@@ -288,7 +292,7 @@ export default function Tasks() {
         <DashboardLayout user={user}>
             <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Tasks</h1>
+                    <h1 id="manager-tasks-heading" tabIndex={-1} className="text-2xl font-bold tracking-tight text-[#0F172A]">Tasks</h1>
                     <p className="mt-1 text-sm text-[#64748B]">Manage tasks assigned to you and work across your team.</p>
                 </div>
                 <button

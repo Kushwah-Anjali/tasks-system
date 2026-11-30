@@ -354,7 +354,7 @@ export default function EmployeeTasks() {
             <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 
                 <div>
-                    <h1 className="text-2xl font-bold text-[#0F172A]">
+                    <h1 id="employee-tasks-heading" tabIndex={-1} className="text-2xl font-bold text-[#0F172A]">
                         Tasks
                     </h1>
 

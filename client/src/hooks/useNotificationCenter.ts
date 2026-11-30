@@ -167,6 +167,7 @@ export const useNotificationCenter = (userId: number): NotificationCenter => {
         const refreshIfVisible = () => {
             if (document.visibilityState === "visible") void refresh();
         };
+        window.addEventListener("task-system:refresh-notifications", refreshIfVisible);
         const interval = window.setInterval(refreshIfVisible, POLL_INTERVAL_MS);
         window.addEventListener("focus", refreshIfVisible);
         document.addEventListener("visibilitychange", refreshIfVisible);
@@ -174,6 +175,7 @@ export const useNotificationCenter = (userId: number): NotificationCenter => {
         return () => {
             mountedRef.current = false;
             window.clearInterval(interval);
+            window.removeEventListener("task-system:refresh-notifications", refreshIfVisible);
             window.removeEventListener("focus", refreshIfVisible);
             document.removeEventListener("visibilitychange", refreshIfVisible);
             knownIdsRef.current = null;

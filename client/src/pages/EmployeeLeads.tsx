@@ -1,78 +1,210 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { CaretDown, CaretUp } from "@phosphor-icons/react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { flexRender, getCoreRowModel, getPaginationRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
+import LeadTableScroll from "../components/leads/LeadTableScroll";
+import LeadTextPreview from "../components/leads/LeadTextPreview";
+import { leadSourceText } from "../utils/leadSource";
 import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayout";
 import ExportExcelButton from "../components/ui/ExportExcelButton";
 import { listMyAssignmentHistory, listMyLeads } from "../services/leadService";
-import type { EmployeeAssignmentHistory, Lead } from "../types/lead";
+import type { EmployeeLeadListQuery, EmployeeLeadListResponse, EmployeeLeadListRow } from "../types/lead";
 import { getCurrentUser, getInitials } from "../utils/authStorage";
-import { ageLabel, formatLeadTimestamp } from "../utils/leadDates";
+import { formatLeadAge, formatLeadDate, timestampKolkataDate } from "../utils/leadDates";
+import { readRouteListState, saveRouteListState } from "../utils/routeListState";
 
 type LeadsTab = "current" | "history";
-const workLabels: Record<string, string> = { submitted: "Awaiting manager review", rework_requested: "Rework requested", approved: "Approved", assigned: "In progress", ended: "Ended" };
-const elapsedLabel = (days: number | null) => days === null ? "Not recorded" : days === 0 ? "Today" : `${days} ${days === 1 ? "day" : "days"}`;
+const PAGE_SIZES = [10, 25, 50] as const;
+const COLUMN_WIDTH = 190;
+const cellStyle: React.CSSProperties = { width: COLUMN_WIDTH, minWidth: COLUMN_WIDTH, maxWidth: COLUMN_WIDTH };
+const workLabels: Record<string, string> = {
+  assigned: "In progress",
+  submitted: "Awaiting review",
+  rework_requested: "Changes requested",
+  approved: "Approved",
+  ended: "Ended",
+};
+const workStatusClass: Record<string, string> = {
+  submitted: "bg-red-100 text-red-900",
+  rework_requested: "bg-amber-100 text-amber-900",
+  approved: "bg-emerald-100 text-emerald-900",
+  assigned: "bg-blue-100 text-blue-900",
+  ended: "bg-slate-100 text-slate-700",
+};
+
+const assignmentHref = (row: EmployeeLeadListRow) => row.historical
+  ? `/employee-leads/${row.leadId}/history/${row.assignmentId}`
+  : `/employee-leads/${row.leadId}?assignmentId=${row.assignmentId}`;
+
+const referralText = (row: EmployeeLeadListRow) => leadSourceText(row);
+
+const statusText = (row: EmployeeLeadListRow) =>
+  row.historical ? row.myAssignment : workLabels[row.workStatus] || row.workStatus;
+
+const statusClass = (row: EmployeeLeadListRow) =>
+  row.historical ? "bg-slate-100 text-slate-700" : workStatusClass[row.workStatus] || "bg-slate-100 text-slate-700";
 
 export default function EmployeeLeads() {
   const user = getCurrentUser();
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [history, setHistory] = useState<EmployeeAssignmentHistory[]>([]);
+  const [savedListState] = useState(() => readRouteListState("employee-leads-list", { tab: "current" as LeadsTab, search: "", leadType: "all" as "all" | "Residential" | "Commercial", pageIndex: 0, pageSize: 10 as (typeof PAGE_SIZES)[number], sorting: [{ id: "customerName", desc: false }] as SortingState }));
+  const [current, setCurrent] = useState<EmployeeLeadListResponse>();
+  const [history, setHistory] = useState<EmployeeLeadListResponse>();
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<LeadsTab>("current");
-  const [search, setSearch] = useState("");
-  const [leadType, setLeadType] = useState<"all" | "Residential" | "Commercial">("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<10 | 25 | 50>(10);
-
-  const load = useCallback(() => {
-    setLoading(true); setError("");
-    Promise.all([listMyLeads(leadType), listMyAssignmentHistory(leadType)])
-      .then(([current, past]) => { setLeads(current); setHistory(past); })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Unable to load your assignments."))
-      .finally(() => setLoading(false));
-  }, [leadType]);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [tab, setTab] = useState<LeadsTab>(savedListState.tab);
+  const [search, setSearch] = useState(savedListState.search);
+  const [leadType, setLeadType] = useState<"all" | "Residential" | "Commercial">(savedListState.leadType);
+  const [pageIndex, setPageIndex] = useState(savedListState.pageIndex);
+  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(savedListState.pageSize);
+  const [sorting, setSorting] = useState<SortingState>(savedListState.sorting);
+  const sort = sorting[0] || { id: "customerName", desc: false };
+  const query = useMemo<EmployeeLeadListQuery>(() => ({
+    search: search.trim(),
+    leadType,
+    page: pageIndex + 1,
+    pageSize,
+    sortBy: (sort.id || "customerName") as EmployeeLeadListQuery["sortBy"],
+    sortDirection: sort.desc ? "desc" : "asc",
+  }), [leadType, pageIndex, pageSize, search, sort.desc, sort.id]);
+  const queryKey = useMemo(() => JSON.stringify({ query, refreshKey }), [query, refreshKey]);
   useEffect(() => {
-    // Loading is asynchronous; the initial loading state is already true.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
-  }, [load]);
-  const currentRows = useMemo(() => leads.filter((lead) => `${lead.customerName} ${lead.id} ${lead.status} ${lead.assignments[0]?.instruction || ""}`.toLowerCase().includes(search.trim().toLowerCase())), [leads, search]);
-  const historyRows = useMemo(() => history.filter((item) => `${item.customerName} ${item.leadReference} ${item.assignment.instruction || ""} ${item.assignment.outcome}`.toLowerCase().includes(search.trim().toLowerCase())), [history, search]);
-  const visibleRows = tab === "current" ? currentRows : historyRows;
-  const pageCount = Math.max(1, Math.ceil(visibleRows.length / pageSize));
-  const pageRows = visibleRows.slice((page - 1) * pageSize, page * pageSize);
-  if (!user) return null;
+    let active = true;
+    Promise.all([listMyLeads(query), listMyAssignmentHistory(query)])
+      .then(([activeRows, historyRows]) => {
+        if (active) {
+          const visibleResult = tab === "current" ? activeRows : historyRows;
+          const lastValidPage = Math.max(0, Math.ceil(visibleResult.total / pageSize) - 1);
+          if (pageIndex > lastValidPage) { setPageIndex(lastValidPage); return; }
+          setCurrent(activeRows);
+          setHistory(historyRows);
+          setError("");
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setCurrent(undefined);
+          setHistory(undefined);
+          setError(cause instanceof Error ? cause.message : "Unable to load your assignments.");
+        }
+      })
+      .finally(() => { if (active) setLoadedKey(queryKey); });
+    return () => { active = false; };
+  }, [pageIndex, pageSize, query, queryKey, tab]);
 
+  const result = tab === "current" ? current : history;
+  const rows = result?.rows || [];
+  const pageCount = Math.max(1, Math.ceil((result?.total || 0) / pageSize));
+  const isLoading = loadedKey !== queryKey;
+  useEffect(() => { saveRouteListState("employee-leads-list", { tab, search, leadType, pageIndex, pageSize, sorting }); }, [leadType, pageIndex, pageSize, search, sorting, tab]);
+  const columns = useMemo<ColumnDef<EmployeeLeadListRow>[]>(() => [
+    {
+      accessorKey: "customerName",
+      header: "Customer",
+      cell: ({ row }) => <div className="lead-cell-content">
+        <Link className="line-clamp-2 font-semibold text-blue-700 hover:underline" to={assignmentHref(row.original)}>{row.original.customerName}</Link>
+        <span className="block text-xs text-slate-700">{row.original.phone || "Not recorded"}</span>
+        {row.original.alternatePhone && <span className="block text-xs text-slate-700">Alt: {row.original.alternatePhone}</span>}
+        <span className="block text-xs text-slate-500">{row.original.leadReference}</span>
+      </div>,
+    },
+    { accessorKey: "address", header: "Address", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Address" /> },
+    { accessorKey: "leadType", header: "Lead type", cell: ({ getValue }) => <div className="lead-cell-content">{String(getValue() || "Not specified")}</div> },
+    { accessorKey: "createdBy", header: "Created by", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Created by" /> },
+    { accessorKey: "assignedTo", header: "Assigned to", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Assigned to" /> },
+    {
+      accessorKey: "myAssignment",
+      header: "My assignment",
+      cell: ({ row }) => <div className="lead-cell-content">
+        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(row.original)}`}>{statusText(row.original)}</span>
+      </div>,
+    },
+    { accessorKey: "latestRemark", header: "Latest remark", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Latest remark" /> },
+    {
+      id: "referral",
+      accessorFn: (row) => row.referral,
+      header: "Lead source",
+      cell: ({ row }) => { const text = referralText(row.original); return text ? <LeadTextPreview text={text} label="Lead source" /> : <div className="lead-cell-content" />; },
+    },
+    { accessorKey: "dueDate", header: "Due date", cell: ({ getValue }) => <div className="lead-cell-content">{getValue() ? formatLeadDate(String(getValue())) : "Not set"}</div> },
+    {
+      accessorKey: "ageDays",
+      header: "Lead age / duration",
+      cell: ({ row }) => {
+        const leadAge = formatLeadAge(row.original.ageDays, row.original.leadDate, row.original.createdAt, row.original.completedAt, row.original.completed);
+        const createdDate = row.original.createdAt ? timestampKolkataDate(row.original.createdAt) : row.original.leadDate;
+        const duration = row.original.assignmentDurationDays;
+        return <div className="lead-cell-content">
+          <span className="font-semibold">{leadAge}</span>
+          <span className="mt-1 block text-[11px] text-slate-500">
+            {row.original.historical ? `Assignment: ${duration === null ? "Not recorded" : `${duration} ${duration === 1 ? "day" : "days"}`}` : `Created ${formatLeadDate(createdDate)}`}
+          </span>
+        </div>;
+      },
+    },
+  ], []);
+  const table = useReactTable({
+    data: rows,
+    columns,
+    getRowId: (row) => String(row.assignmentId),
+    state: { sorting, pagination: { pageIndex, pageSize } },
+    manualPagination: true,
+    manualSorting: true,
+    pageCount,
+    onSortingChange: (updater) => {
+      setSorting(updater);
+      setPageIndex(0);
+    },
+    onPaginationChange: (updater) => {
+      const next = typeof updater === "function" ? updater({ pageIndex, pageSize }) : updater;
+      setPageIndex(next.pageSize !== pageSize ? 0 : next.pageIndex);
+      setPageSize(next.pageSize as (typeof PAGE_SIZES)[number]);
+    },
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+  });
+  const first = result?.total ? pageIndex * pageSize + 1 : 0;
+  const last = Math.min((pageIndex + 1) * pageSize, result?.total || 0);
+
+  if (!user) return null;
   return <EmployeeDashboardLayout employeeId={user.id} employeeName={user.full_name} employeeInitials={getInitials(user.full_name)}>
-    <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">My Leads</h1><p className="mt-1 text-sm text-slate-600">Your assigned leads and work history.</p></div><Link to="/employee-leads/scheduled" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700">Scheduled Leads</Link></header>
+    <main className="mx-auto min-w-0 max-w-[1500px] space-y-4 p-4 sm:p-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 id="employee-leads-heading" tabIndex={-1} className="text-2xl font-bold text-slate-900">My Leads</h1><p className="mt-1 text-sm text-slate-600">Your assigned leads and work history.</p></div>
+        <Link to="/employee-leads/scheduled" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700">Scheduled Leads</Link>
+      </header>
       <div role="tablist" aria-label="My Leads" className="flex gap-2 border-b border-slate-200">
-        <button id="current-assignments-tab" role="tab" aria-selected={tab === "current"} onClick={() => { setTab("current"); setPage(1); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "current" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>Current Assignments <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{leads.length}</span></button>
-        <button id="my-history-tab" role="tab" aria-selected={tab === "history"} onClick={() => { setTab("history"); setPage(1); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "history" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>My History <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{history.length}</span></button>
+        <button id="current-assignments-tab" role="tab" aria-selected={tab === "current"} onClick={() => { setTab("current"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "current" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>Current Assignments <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{current?.count ?? 0}</span></button>
+        <button id="my-history-tab" role="tab" aria-selected={tab === "history"} onClick={() => { setTab("history"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "history" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>My History <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{history?.count ?? 0}</span></button>
       </div>
-      <div className="flex flex-wrap items-end gap-3"><label className="block min-w-0 max-w-md flex-1 text-sm font-medium text-slate-700">Search {tab === "current" ? "current assignments" : "my history"}<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Customer, lead reference, or instructions" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label><div role="group" aria-label="Lead type" className="flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">{(["all", "Residential", "Commercial"] as const).map((type) => <button type="button" key={type} aria-pressed={leadType === type} onClick={() => { setLeadType(type); setPage(1); }} className={`rounded-md px-2.5 py-1.5 text-xs font-semibold ${leadType === type ? "bg-white text-blue-800 shadow-sm" : "text-slate-600"}`}>{type === "all" ? "All types" : type}</button>)}</div><ExportExcelButton endpoint="/leads/mine/export" params={{ tab, search, leadType }} disabled={loading || visibleRows.length === 0} /></div>
-      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={load} className="ml-3 font-semibold underline">Retry</button></div>}
-      {loading ? <div className="rounded-xl border bg-white p-8 text-center text-slate-600">Loading your assignments…</div> : visibleRows.length === 0 ? <div className="rounded-xl border bg-white p-8 text-center text-slate-600">{tab === "current" ? "You have no current assignments." : "You have no ended assignments in your history."}</div> : tab === "current" ? <CurrentAssignments rows={pageRows as Lead[]} /> : <HistoryAssignments rows={pageRows as EmployeeAssignmentHistory[]} />}
-      {!loading && visibleRows.length > 0 && <nav aria-label="Assignment pages" className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between"><div className="flex flex-wrap items-center gap-3"><label className="flex items-center gap-2 text-slate-600">Rows per page<select aria-label="Rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value) as 10 | 25 | 50); setPage(1); }} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5">{[10, 25, 50].map((size) => <option key={size} value={size}>{size}</option>)}</select></label><span className="text-slate-600">Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, visibleRows.length)} of {visibleRows.length}</span></div><div className="flex items-center justify-between gap-2 sm:justify-end"><button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-40">Previous</button><span className="self-center">Page {page} of {pageCount}</span><button type="button" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-40">Next</button></div></nav>}
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-label="Assignment filters">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block min-w-0 max-w-md flex-1 text-sm font-medium text-slate-700">Search {tab === "current" ? "current assignments" : "my history"}
+            <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPageIndex(0); }} placeholder="Customer, phone, reference, or instructions" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+          </label>
+          <div role="group" aria-label="Lead type" className="flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1">
+            {(["all", "Residential", "Commercial"] as const).map((type) => <button type="button" key={type} aria-pressed={leadType === type} onClick={() => { setLeadType(type); setPageIndex(0); }} className={`rounded-md px-2.5 py-1.5 text-xs font-semibold ${leadType === type ? "bg-white text-blue-800 shadow-sm" : "text-slate-600"}`}>{type === "all" ? "All types" : type}</button>)}
+          </div>
+          <ExportExcelButton endpoint="/leads/mine/export" params={{ tab, search, leadType, sortBy: query.sortBy, sortDirection: query.sortDirection }} disabled={isLoading || (result?.total || 0) === 0} />
+        </div>
+      </section>
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={() => setRefreshKey((value) => value + 1)} className="ml-3 font-semibold underline">Retry</button></div>}
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label={tab === "current" ? "Current assignments" : "My assignment history"}>
+        {isLoading ? <div className="p-8 text-center text-sm text-slate-600" role="status">Loading your assignments…</div> : error ? <div className="p-8 text-center text-sm text-slate-600">Unable to show assignments.</div> : !rows.length
+          ? <div className="p-8 text-center text-sm text-slate-600">{tab === "current" ? "You have no current assignments." : "You have no ended assignments in your history."}</div>
+          : <LeadTableScroll><table className="app-table table-fixed text-left" style={{ width: COLUMN_WIDTH * columns.length }}>
+            <colgroup>{columns.map((column) => <col key={column.id || (column as { accessorKey?: string }).accessorKey} style={cellStyle} />)}</colgroup>
+            <thead>{table.getHeaderGroups().map((group) => <tr key={group.id}>{group.headers.map((header, index) => <th key={header.id} scope="col" aria-sort={header.column.getIsSorted() === "asc" ? "ascending" : header.column.getIsSorted() === "desc" ? "descending" : "none"} style={cellStyle} className={`sticky top-0 border-b border-slate-200 bg-slate-50 px-2 py-2.5 ${index === 0 ? "left-0 z-30" : "z-20"}`}>
+              {header.isPlaceholder ? null : <button type="button" onClick={header.column.getToggleSortingHandler()} className="inline-flex items-center gap-1 text-left"><span>{flexRender(header.column.columnDef.header, header.getContext())}</span>{header.column.getIsSorted() === "asc" ? <CaretUp size={14} aria-hidden="true" /> : header.column.getIsSorted() === "desc" ? <CaretDown size={14} aria-hidden="true" /> : null}</button>}
+            </th>)}</tr>)}</thead>
+            <tbody>{table.getRowModel().rows.map((row) => <tr key={row.id} data-lead-id={row.original.leadId} data-row-href={assignmentHref(row.original)} className="lead-data-row">{row.getVisibleCells().map((cell, index) => <td key={cell.id} style={cellStyle} className={`border-b border-slate-100 p-1 align-top ${index === 0 ? "sticky left-0 z-10 bg-white" : ""}`}><div className="lead-cell-frame">{flexRender(cell.column.columnDef.cell, cell.getContext())}</div></td>)}</tr>)}</tbody>
+          </table></LeadTableScroll>}
+        {!isLoading && !error && (result?.total || 0) > 0 && <footer className="flex flex-col gap-2 border-t border-slate-200 px-3 py-3 text-sm text-slate-600 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2"><label className="flex items-center gap-2">Rows<select aria-label="Rows per page" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value) as (typeof PAGE_SIZES)[number]); setPageIndex(0); }} className="min-h-9 rounded-md border border-slate-300 bg-white px-2">{PAGE_SIZES.map((size) => <option key={size}>{size}</option>)}</select></label><span>Showing {first} to {last} of {result?.total || 0}</span></div>
+          <div className="flex items-center justify-between gap-2 sm:justify-end"><button type="button" onClick={() => setPageIndex((value) => Math.max(0, value - 1))} disabled={pageIndex === 0} className="inline-flex min-h-10 items-center rounded-lg border px-2.5 font-semibold disabled:opacity-50">Previous</button><span className="whitespace-nowrap">Page {pageIndex + 1} of {pageCount}</span><button type="button" onClick={() => setPageIndex((value) => Math.min(pageCount - 1, value + 1))} disabled={pageIndex + 1 >= pageCount} className="inline-flex min-h-10 items-center rounded-lg border px-2.5 font-semibold disabled:opacity-50">Next</button></div>
+        </footer>}
+      </section>
     </main>
   </EmployeeDashboardLayout>;
-}
-
-function CurrentAssignments({ rows }: { rows: Lead[] }) {
-  const statusFor = (lead: Lead) => {
-    const assignment = lead.assignments[0];
-    return assignment?.type === "execution" ? (workLabels[assignment.workStatus] || assignment.workStatus) : lead.needsCreatorReview && lead.reviewKind === "manager_update" ? "Awaiting manager review" : "In progress";
-  };
-  return <>
-    <div className="space-y-3 md:hidden">{rows.map((lead) => { const assignment = lead.assignments[0]; const status = statusFor(lead); return <article key={lead.id} className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words font-semibold text-blue-700 hover:underline" to={`/employee-leads/${lead.id}${assignment ? `?assignmentId=${assignment.id}` : ""}`}>{lead.customerName}</Link><p className="mt-0.5 text-xs text-slate-500">Lead #{lead.id} · {assignment?.department || lead.department}</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${status === "Awaiting manager review" ? "bg-red-100 text-red-900" : status === "Rework requested" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{status}</span></div><p className="mt-3 text-xs text-slate-600">Lead status: <strong>{lead.status}</strong> · Lead age: {lead.status === "Completed" ? elapsedLabel(lead.ageDays) : ageLabel(lead.leadDate)}</p>{assignment && <div className="mt-2 grid grid-cols-2 gap-2 text-xs"><p className="text-slate-700">Time to submit: <strong>{elapsedLabel(assignment.assignmentElapsedDays)}</strong></p><p className="text-slate-700">Review waiting: <strong>{elapsedLabel(assignment.reviewWaitingDays)}</strong></p></div>}{assignment?.instruction && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{assignment.instruction}</p>}</article>; })}</div>
-    <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Customer / reference</th><th className="p-3">Department</th><th className="p-3">Lead status</th><th className="p-3">My assignment</th><th className="p-3">Time to submit</th><th className="p-3">Review waiting</th><th className="p-3">Lead age</th></tr></thead><tbody>{rows.map((lead) => { const assignment = lead.assignments[0]; const status = statusFor(lead); return <tr key={lead.id} className="border-t border-slate-100"><td className="p-3"><Link className="font-semibold text-blue-700 hover:underline" to={`/employee-leads/${lead.id}${assignment ? `?assignmentId=${assignment.id}` : ""}`}>{lead.customerName}</Link><div className="text-xs text-slate-500">Lead #{lead.id}</div></td><td className="p-3">{assignment?.department || lead.department}</td><td className="p-3">{lead.status}</td><td className="p-3"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${status === "Awaiting manager review" ? "bg-red-100 text-red-900" : status === "Rework requested" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{status}</span></td><td className="p-3">{elapsedLabel(assignment?.assignmentElapsedDays ?? null)}</td><td className="p-3">{elapsedLabel(assignment?.reviewWaitingDays ?? null)}</td><td className="p-3">{lead.status === "Completed" ? elapsedLabel(lead.ageDays) : ageLabel(lead.leadDate)}</td></tr>; })}</tbody></table></div>
-  </>;
-}
-
-function HistoryAssignments({ rows }: { rows: EmployeeAssignmentHistory[] }) {
-  const elapsed = (days: number | null) => days === null ? "Not recorded" : days === 0 ? "Today" : `${days} days`;
-  const timestamp = (value: string | null) => value ? formatLeadTimestamp(value) : "Not recorded";
-  return <>
-    <div className="space-y-3 md:hidden">{rows.map((item) => <article key={item.assignment.id} className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link className="break-words font-semibold text-blue-700 hover:underline" to={`/employee-leads/${item.leadId}/history/${item.assignment.id}`}>{item.customerName}</Link><p className="mt-0.5 text-xs text-slate-500">{item.leadReference} · {item.assignment.type === "execution" ? "Execution" : "Sales follow-up"}</p></div><span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{item.assignment.outcome}</span></div><p className="mt-3 text-xs text-slate-600">Assigned {timestamp(item.assignment.startedAt)} · Submitted {timestamp(item.assignment.submittedAt)} · Ended {timestamp(item.assignment.endedAt)}</p><div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-700"><p>Time to submit: <strong>{elapsed(item.assignment.assignmentElapsedDays)}</strong></p><p>Review waiting: <strong>{elapsed(item.assignment.reviewWaitingDays)}</strong></p></div><p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">Instructions: {item.assignment.instruction || "Not recorded"}</p><p className="mt-2 text-xs text-slate-600">Overall lead status: <strong>{item.overallLeadStatus}</strong></p><Link className="mt-3 inline-flex text-sm font-semibold text-blue-700" to={`/employee-leads/${item.leadId}/history/${item.assignment.id}`}>Open read-only history</Link></article>)}</div>
-    <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="p-3">Customer / lead reference</th><th className="p-3">Instructions</th><th className="p-3">Assigned / submitted / ended</th><th className="p-3">Time to submit / review</th><th className="p-3">Assignment outcome</th><th className="p-3">Overall lead status</th><th className="p-3">History</th></tr></thead><tbody>{rows.map((item) => <tr key={item.assignment.id} className="border-t border-slate-100 align-top"><td className="p-3"><Link className="font-semibold text-blue-700 hover:underline" to={`/employee-leads/${item.leadId}/history/${item.assignment.id}`}>{item.customerName}</Link><div className="text-xs text-slate-500">{item.leadReference} · Assignment #{item.assignment.id}</div></td><td className="max-w-xs whitespace-pre-wrap break-words p-3">{item.assignment.instruction || "Not recorded"}</td><td className="p-3 text-xs">{timestamp(item.assignment.startedAt)}<br />{timestamp(item.assignment.submittedAt)}<br />{timestamp(item.assignment.endedAt)}</td><td className="p-3 text-xs">Time to submit: {elapsed(item.assignment.assignmentElapsedDays)}<br />Review waiting: {elapsed(item.assignment.reviewWaitingDays)}</td><td className="p-3">{item.assignment.outcome}</td><td className="p-3">{item.overallLeadStatus}</td><td className="p-3"><Link className="font-semibold text-blue-700 hover:underline" to={`/employee-leads/${item.leadId}/history/${item.assignment.id}`}>Open read-only history</Link></td></tr>)}</tbody></table></div>
-  </>;
 }

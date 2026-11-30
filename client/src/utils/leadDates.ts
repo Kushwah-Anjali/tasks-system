@@ -5,17 +5,31 @@ export function todayInKolkata(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: LEAD_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-export function calendarDayDifference(from: string, to: string): number {
-  const fromParts = from.split("-").map(Number);
-  const toParts = to.split("-").map(Number);
+function calendarDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const [year, month, day] = date.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) return null;
+  return date;
+}
+
+export function calendarDayDifference(from: string | null | undefined, to: string | null | undefined): number | null {
+  const fromDate = calendarDate(from);
+  const toDate = calendarDate(to);
+  if (!fromDate || !toDate) return null;
+  const fromParts = fromDate.split("-").map(Number);
+  const toParts = toDate.split("-").map(Number);
   const fromUtc = Date.UTC(fromParts[0], fromParts[1] - 1, fromParts[2]);
   const toUtc = Date.UTC(toParts[0], toParts[1] - 1, toParts[2]);
   return Math.max(0, Math.floor((toUtc - fromUtc) / 86_400_000));
 }
 
-export function formatLeadDate(value: string | null): string {
-  if (!value) return "Not recorded";
-  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+export function formatLeadDate(value: string | null | undefined): string {
+  const date = calendarDate(value);
+  if (!date) return "Not recorded";
+  const [year, month, day] = date.split("-").map(Number);
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: LEAD_TIME_ZONE }).format(new Date(Date.UTC(year, month - 1, day, 12)));
 }
 
@@ -23,6 +37,7 @@ export function formatLeadTimestamp(value: string): string {
   const parsed = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
     ? new Date(`${value.replace(" ", "T")}+05:30`)
     : new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return "Not recorded";
   return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: LEAD_TIME_ZONE }).format(parsed);
 }
 
@@ -30,6 +45,7 @@ export function timestampKolkataDate(value: string): string {
   const parsed = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
     ? new Date(`${value.replace(" ", "T")}+05:30`)
     : new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return "";
   return new Intl.DateTimeFormat("en-CA", { timeZone: LEAD_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(parsed);
 }
 
@@ -49,9 +65,22 @@ export function appointmentDateLabel(value: string, today = todayInKolkata()): s
   return relative ? `${relative} · ${formatLeadDate(value)}` : formatLeadDate(value);
 }
 
-export function ageLabel(leadDate: string, today = todayInKolkata()): string {
+export function ageLabel(leadDate: string | null | undefined, today = todayInKolkata()): string {
   const days = calendarDayDifference(leadDate, today);
-  return days === 0 ? "Today" : `${days} ${days === 1 ? "day" : "days"}`;
+  return days === null ? "Not recorded" : `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+export function leadElapsedAgeDays(leadDate: string | null | undefined, createdAt: string | null | undefined, completedAt: string | null | undefined, today = todayInKolkata()): number | null {
+  const createdDate = createdAt ? timestampKolkataDate(createdAt) : null;
+  const start = calendarDate(createdDate) || calendarDate(leadDate);
+  const end = completedAt ? timestampKolkataDate(completedAt) : today;
+  return calendarDayDifference(start, end);
+}
+
+export function formatLeadAge(days: number | null | undefined, leadDate: string | null | undefined, createdAt: string | null | undefined, completedAt: string | null | undefined, completed = false): string {
+  const ageDays = typeof days === "number" && Number.isFinite(days) ? Math.max(0, days) : leadElapsedAgeDays(leadDate, createdAt, completedAt);
+  if (ageDays === null) return "Not recorded";
+  return `${ageDays} ${ageDays === 1 ? "day" : "days"}${completed ? " total" : ""}`;
 }
 
 export function ageTone(days: number): "neutral" | "amber" | "red" {

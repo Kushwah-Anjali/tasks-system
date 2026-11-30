@@ -31,6 +31,7 @@ import type {
 } from "../types/employee";
 
 import { getCurrentUser } from "../utils/authStorage";
+import { readRouteListState, saveRouteListState } from "../utils/routeListState";
 
 type EmployeeModalMode =
     | "view"
@@ -41,6 +42,7 @@ type EmployeeModalMode =
 export default function Employees() {
     const user = getCurrentUser();
     const navigate = useNavigate();
+    const [savedListState] = useState(() => readRouteListState("employees-list", { search: "", department: "", status: "" as EmployeeStatus | "", sorting: [{ id: "employee", desc: false }] as SortingState }));
 
     const [employees, setEmployees] =
         useState<Employee[]>([]);
@@ -58,15 +60,15 @@ export default function Employees() {
     ] = useState<number | null>(null);
 
     const [search, setSearch] =
-        useState("");
+        useState(savedListState.search);
 
     const [department, setDepartment] =
-        useState("");
+        useState(savedListState.department);
 
     const [status, setStatus] = useState<
         EmployeeStatus | ""
-    >("");
-    const [employeeSorting, setEmployeeSorting] = useState<SortingState>([{ id: "employee", desc: false }]);
+    >(savedListState.status);
+    const [employeeSorting, setEmployeeSorting] = useState<SortingState>(savedListState.sorting);
 
     const [
         selectedEmployee,
@@ -84,6 +86,8 @@ export default function Employees() {
     const [modalError, setModalError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const submitting = useRef(false);
+
+    useEffect(() => { saveRouteListState("employees-list", { search, department, status, sorting: employeeSorting }); }, [department, employeeSorting, search, status]);
 
     useEffect(() => {
         getDepartments().then(setDepartmentOptions).catch(() => {
@@ -283,7 +287,7 @@ export default function Employees() {
     return (
         <DashboardLayout user={user}>
             <div className="mb-7">
-                <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
+                <h1 id="employees-heading" tabIndex={-1} className="text-2xl font-bold tracking-tight text-[#0F172A]">
                     Employees
                 </h1>
 

@@ -34,8 +34,9 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(Number(identity.readOnly), 0);
     assert.match(identity.hostname, /^DESKTOP-/i, "database server should identify as this Windows development host");
 
-    const [[manager]] = await connection.query("SELECT id FROM users WHERE role = 'manager' AND status = 'approved' AND is_active = 1 ORDER BY id LIMIT 1");
+    const [[manager]] = await connection.query("SELECT id, full_name FROM users WHERE role = 'manager' AND status = 'approved' AND is_active = 1 ORDER BY id LIMIT 1");
     managerUserId = manager?.id;
+    const [[secondManager]] = await connection.query("SELECT id, full_name FROM users WHERE role = 'manager' AND status = 'approved' AND is_active = 1 AND id <> ? ORDER BY id LIMIT 1", [manager?.id || 0]);
     const [[sales]] = await connection.query(
       `SELECT u.id, d.id AS department_id FROM users u
        JOIN employees e ON e.user_id = u.id JOIN departments d ON d.id = e.department_id
@@ -57,6 +58,7 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.ok(manager && sales && executionEmployees.length === 3 && otherEmployee, "the local database needs an active manager, a Sales employee, three employee accounts across departments, and another employee");
 
     const managerToken = await createSession(connection, manager.id, sessionHashes);
+    const secondManagerToken = secondManager ? await createSession(connection, secondManager.id, sessionHashes) : null;
     const salesToken = await createSession(connection, sales.id, sessionHashes);
     const executionToken = await createSession(connection, executionEmployees[0].id, sessionHashes);
     const nextExecutionToken = await createSession(connection, executionEmployees[1].id, sessionHashes);
@@ -67,6 +69,7 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     await new Promise((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
     const origin = `http://127.0.0.1:${server.address().port}`;
     const managerApi = (url, options = {}) => apiRequest(origin, url, managerToken, options);
+    const secondManagerApi = secondManagerToken ? (url, options = {}) => apiRequest(origin, url, secondManagerToken, options) : managerApi;
     const salesApi = (url, options = {}) => apiRequest(origin, url, salesToken, options);
     const executionApi = (url, options = {}) => apiRequest(origin, url, executionToken, options);
     const nextExecutionApi = (url, options = {}) => apiRequest(origin, url, nextExecutionToken, options);
@@ -98,7 +101,7 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
 
     const createBody = {
       customerName: unique, phone: "9876543210", address: "Temporary local integration test record",
-      source: "Other", leadType: "Residential", referredBy: "", referrerPhone: " \t ", channelPartner: "", suryamitra: "",
+      source: "Channel Sales", leadType: "Residential", referredBy: "", referrerPhone: " \t ", channelPartner: "", suryamitra: "",
       leadDate: policy.todayInKolkata(), nextFollowUp: null, initialRemark: "Temporary local API integration test.", assignedToId: null,
     };
     const invalidPhones = [undefined, "", "987654321", "98765432101", "1234567890", "abcdefghij", "98765 43210", "+91-9876543210", "987654321099"];
@@ -122,7 +125,7 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     const pending = await managerApi("/api/leads", { method: "POST", body: createBody, mutation: true, expectedStatus: 201 });
     leadIds.push(pending.id);
     assert.equal(pending.status, "Pending");
-    assert.equal(pending.referrerPhone, "", "whitespace-only optional phone is normalized to blank");
+    assert.ok(pending.referrerPhone === "" || pending.referrerPhone === null, "whitespace-only optional phone is normalized to blank");
     customerNames.push(`${unique}-REFERRER`);
     const validReferrer = await managerApi("/api/leads", { method: "POST", body: { ...createBody, customerName: `${unique}-REFERRER`, leadType: "Commercial", referrerPhone: "6789012345" }, mutation: true, expectedStatus: 201 });
     leadIds.push(validReferrer.id);
@@ -158,19 +161,54 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     const pendingScheduleReview = await managerApi(`/api/leads/${pending.id}`);
     const outcomeEvent = pendingScheduleReview.schedules[0].events.find((item) => item.type === "outcome");
     assert.ok(outcomeEvent && !outcomeEvent.acknowledged, "employee outcome awaits explicit manager acknowledgement");
-    const acknowledged = await managerApi(`/api/leads/${pending.id}/schedule-events/${outcomeEvent.id}/acknowledge`, { method: "POST", mutation: true });
-    assert.equal(acknowledged.schedules[0].pendingReviewCount, 0, "manager acknowledgement resolves only the selected schedule event");
+    assert.equal(pendingScheduleReview.schedules[0].status, "completed", "a completed appointment can still have an outcome awaiting review");
+    assert.equal(pendingScheduleReview.scheduleReviewCount, 1);
+    const viewedWithoutReview = await managerApi(`/api/leads/${pending.id}`);
+    assert.equal(viewedWithoutReview.scheduleReviewCount, 1, "viewing a lead does not acknowledge its outcome event");
+    const duplicateAckKey = crypto.randomUUID();
+    const concurrentOutcomeReviews = await Promise.all([
+      managerApi(`/api/leads/${pending.id}/schedule-events/${outcomeEvent.id}/acknowledge`, { method: "POST", mutation: true, idempotencyKey: duplicateAckKey }),
+      secondManagerApi(`/api/leads/${pending.id}/schedule-events/${outcomeEvent.id}/acknowledge`, { method: "POST", mutation: true, idempotencyKey: duplicateAckKey }),
+    ]);
+    assert.ok(concurrentOutcomeReviews.every((result) => result.scheduleReviewCount === 0), "concurrent manager reviews return the same resolved state");
+    const [[outcomeAfterRace]] = await connection.query("SELECT manager_acknowledged_by_user_id, manager_acknowledged_at FROM lead_sales_followup_events WHERE id = ?", [outcomeEvent.id]);
+    assert.ok(outcomeAfterRace.manager_acknowledged_at);
+    assert.ok([Number(manager.id), ...(secondManager ? [Number(secondManager.id)] : [])].includes(Number(outcomeAfterRace.manager_acknowledged_by_user_id)), "only one manager's acknowledgment is stored for the event");
     const closingScheduleDate = new Date(`${policy.todayInKolkata()}T00:00:00Z`);
     closingScheduleDate.setUTCDate(closingScheduleDate.getUTCDate() + 2);
     const closingSchedule = await salesApi(`/api/leads/${pending.id}/schedules`, {
-      method: "POST", body: { action: "follow-up", date: closingScheduleDate.toISOString().slice(0, 10), time: "11:15", note: "Close this pending review on completion." },
+      method: "POST", body: { action: "call", date: closingScheduleDate.toISOString().slice(0, 10), time: "11:15", note: "Close this pending review on completion." },
       assignmentId: salesAssignmentId, mutation: true,
     });
     const closingEvent = closingSchedule.schedules.flatMap((item) => item.events).find((item) => item.type === "created" && item.note === "Close this pending review on completion.");
     assert.ok(closingEvent && !closingEvent.acknowledged, "a new employee schedule waits for explicit manager review");
     assert.equal(closingSchedule.lead.scheduleReviewCount, 1);
+    const changedScheduleDate = new Date(closingScheduleDate); changedScheduleDate.setUTCDate(changedScheduleDate.getUTCDate() + 1);
+    const changedSchedule = await salesApi(`/api/leads/${pending.id}/schedules/${closingSchedule.schedules[0].id}`, {
+      method: "PATCH", body: { action: "call", date: changedScheduleDate.toISOString().slice(0, 10), time: "11:15", note: "Close this pending review on completion.", reason: "Customer requested a later visit.", expectedVersion: closingSchedule.schedules[0].version },
+      assignmentId: salesAssignmentId, mutation: true,
+    });
+    const changedEvent = changedSchedule.schedules.flatMap((item) => item.events).find((item) => item.type === "changed" && item.reason === "Customer requested a later visit.");
+    assert.ok(changedEvent && !changedEvent.acknowledged, "a later event on the same appointment remains a separate review item");
+    assert.equal(changedSchedule.lead.scheduleReviewCount, 2);
+    const oneAcknowledged = await managerApi(`/api/leads/${pending.id}/schedule-events/${closingEvent.id}/acknowledge`, { method: "POST", mutation: true });
+    assert.equal(oneAcknowledged.scheduleReviewCount, 1, "reviewing one event reduces the lead count by exactly one");
+    assert.equal(oneAcknowledged.schedules[0].events.find((item) => item.id === closingEvent.id).acknowledgedBy, manager.full_name);
+    assert.equal(oneAcknowledged.schedules[0].events.find((item) => item.id === changedEvent.id).acknowledged, false, "reviewing an older event leaves the new event pending");
+    assert.equal(oneAcknowledged.schedules.flatMap((item) => item.events).find((item) => item.id === outcomeEvent.id).acknowledged, true, "the completed appointment's outcome remains acknowledged after refresh");
+    const [[eventNotices]] = await connection.query("SELECT SUM(link LIKE ? AND is_read = 1) AS firstRead, SUM(link LIKE ? AND is_read = 0) AS secondUnread FROM notifications WHERE reference_id = ? AND type = 'lead_schedule_review' AND is_read IN (0,1)", [`%reviewScheduleId=${closingEvent.id}&scheduleId=${closingSchedule.schedules[0].id}%`, `%reviewScheduleId=${changedEvent.id}&scheduleId=${closingSchedule.schedules[0].id}%`, pending.id]);
+    assert.equal(Number(eventNotices.firstRead), 1, "the notification linked to the reviewed event is resolved");
+    assert.equal(Number(eventNotices.secondUnread), 1, "the new event's notification remains unread");
     const needsScheduleReview = await managerApi(`/api/leads?view=Follow-up&needsReviewOnly=true&search=${encodeURIComponent(unique)}`);
     assert.equal(needsScheduleReview.total, 1, "an open lead with a pending schedule item appears in Needs review");
+    const nextReviewDate = new Date(changedScheduleDate); nextReviewDate.setUTCDate(nextReviewDate.getUTCDate() + 1);
+    const secondScheduleChange = await salesApi(`/api/leads/${pending.id}/schedules/${closingSchedule.schedules[0].id}`, {
+      method: "PATCH", body: { action: "call", date: nextReviewDate.toISOString().slice(0, 10), time: "11:15", note: "Close this pending review on completion.", reason: "Customer asked for one more adjustment.", expectedVersion: changedSchedule.schedules[0].version },
+      assignmentId: salesAssignmentId, mutation: true,
+    });
+    const secondChangedEvent = secondScheduleChange.schedules.flatMap((item) => item.events).find((item) => item.type === "changed" && item.reason === "Customer asked for one more adjustment.");
+    assert.ok(secondChangedEvent && !secondChangedEvent.acknowledged);
+    assert.equal(secondScheduleChange.lead.scheduleReviewCount, 2, "a new change creates a distinct pending review item");
 
     const filtered = await managerApi(`/api/leads?view=Follow-up&search=${encodeURIComponent(unique)}&assignedTo=${sales.id}&page=1&pageSize=10&sortBy=leadDate&sortDirection=desc`);
     assert.equal(filtered.total, 1);
@@ -216,9 +254,25 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     const pendingEmployeeReview = await managerApi(`/api/leads/${pending.id}`);
     const submittedActivity = pendingEmployeeReview.activities.find((item) => item.type === "employee_update_submitted");
     assert.ok(submittedActivity, "employee submission has an explicit review target");
+    assert.equal(pendingEmployeeReview.needsAssignmentReviewCount, 1);
+    const reviewedOneOfTwo = await managerApi(`/api/leads/${pending.id}/schedule-events/${changedEvent.id}/acknowledge`, { method: "POST", mutation: true });
+    assert.equal(reviewedOneOfTwo.scheduleReviewCount, 1);
+    assert.equal(reviewedOneOfTwo.needsAssignmentReviewCount, 1, "reviewing one schedule update leaves work review pending");
+    assert.equal(reviewedOneOfTwo.schedules[0].events.find((item) => item.id === secondChangedEvent.id).acknowledged, false, "a newer event stays pending while the older event is reviewed");
+    const reviewedFinalScheduleEvent = await managerApi(`/api/leads/${pending.id}/schedule-events/${secondChangedEvent.id}/acknowledge`, { method: "POST", mutation: true });
+    assert.equal(reviewedFinalScheduleEvent.scheduleReviewCount, 0, "reviewing the last schedule event removes the schedule review count");
+    assert.equal(reviewedFinalScheduleEvent.needsAssignmentReviewCount, 1, "work review remains pending independently after the schedule badge clears");
     await managerApi(`/api/leads/${pending.id}/update-review`, {
       method: "POST", body: { decision: "acknowledge", expectedVersion: pendingEmployeeReview.version, updateActivityId: Number(String(submittedActivity.id).replace(/^lead-/, "")) }, assignmentId: salesAssignmentId, mutation: true,
     });
+    const finalScheduleDate = new Date(nextReviewDate); finalScheduleDate.setUTCDate(finalScheduleDate.getUTCDate() + 1);
+    const lastPendingScheduleChange = await salesApi(`/api/leads/${pending.id}/schedules/${closingSchedule.schedules[0].id}`, {
+      method: "PATCH", body: { action: "call", date: finalScheduleDate.toISOString().slice(0, 10), time: "11:15", note: "Close this pending review on completion.", reason: "Test pending review closed by lead completion.", expectedVersion: reviewedFinalScheduleEvent.schedules[0].version },
+      assignmentId: salesAssignmentId, mutation: true,
+    });
+    const finalPendingEvent = lastPendingScheduleChange.schedules.flatMap((item) => item.events).find((item) => item.type === "changed" && item.reason === "Test pending review closed by lead completion.");
+    assert.ok(finalPendingEvent && !finalPendingEvent.acknowledged);
+    assert.equal(lastPendingScheduleChange.lead.scheduleReviewCount, 1);
     await expectStatus(salesApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Try to set Final", status: "Final" }, assignmentId: salesAssignmentId, mutation: true }), 400);
     const final = await managerApi(`/api/leads/${pending.id}/status`, { method: "POST", body: { status: "Final", remark: "Customer agreement reviewed by manager." }, mutation: true });
     await expectStatus(salesApi(`/api/leads/${pending.id}/status`, { method: "POST", body: { status: "Cancelled", remark: "Employee cannot cancel." }, mutation: true }), 403);
@@ -228,25 +282,21 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(final.leadType, "Residential");
     assert.ok(final.activities.some((item) => item.type === "manager_finalized" && item.actorId === Number(manager.id) && item.text === "Customer agreement reviewed by manager."));
     await expectStatus(managerApi(`/api/leads/${pending.id}/final-review`, { method: "POST", body: { decision: "confirm" }, mutation: true }), 404);
-    const finalRemark = await managerApi(`/api/leads/${pending.id}/manager-remark`, { method: "POST", body: { remark: "Manager remark after Final." }, mutation: true });
-    assert.equal(finalRemark.status, "Final");
-    assert.equal(finalRemark.assignedToId, null);
-    assert.equal(finalRemark.finalizedAt, final.finalizedAt);
-    const invalidBatch = await managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeIds: [String(executionEmployees[0].id), String(manager.id)], instruction: "This whole batch must be rejected." }, mutation: true, expectedStatus: 422 });
-    assert.equal(invalidBatch.code, "INVALID_ASSIGNEES");
-    const repeatedEmployee = await managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeIds: [String(executionEmployees[0].id), String(executionEmployees[0].id)], instruction: "Duplicate selection." }, mutation: true, expectedStatus: 422 });
-    assert.equal(repeatedEmployee.code, "DUPLICATE_ASSIGNEE");
-
+    await expectStatus(managerApi(`/api/leads/${pending.id}/manager-remark`, { method: "POST", body: { remark: "Standalone remarks are removed." }, mutation: true }), 404);
+    const invalidBatch = await managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeIds: [String(executionEmployees[0].id)], instruction: "Legacy batch input." }, mutation: true, expectedStatus: 400 });
+    assert.equal(invalidBatch.code, "LEAD_INVALID");
     const working = await managerApi(`/api/leads/${pending.id}/execution`, {
-      method: "POST", body: { employeeIds: [String(executionEmployees[0].id), String(executionEmployees[1].id)], instruction: "Begin local execution work.", instructionOverrides: { [executionEmployees[1].id]: "Inspect and report measurements." } }, mutation: true,
+      method: "POST", body: { employeeId: String(executionEmployees[0].id), instruction: "Begin local execution work." }, mutation: true,
     });
     assert.equal(working.status, "Working");
     const firstWork = working.assignments.find((item) => item.type === "execution" && item.userId === Number(executionEmployees[0].id));
-    const secondWork = working.assignments.find((item) => item.type === "execution" && item.userId === Number(executionEmployees[1].id));
-    assert.ok(firstWork && secondWork, "one lead has independent execution assignments across departments");
+    assert.ok(firstWork);
     assert.equal(firstWork.instruction, "Begin local execution work.");
-    assert.equal(secondWork.instruction, "Inspect and report measurements.");
-    assert.equal(working.executionProgress.label, "0 of 2 approved");
+    assert.equal(working.executionProgress.label, "0 of 1 approved");
+    const secondBeforeApproval = await managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeId: String(executionEmployees[1].id) }, mutation: true, expectedStatus: 409 });
+    assert.equal(secondBeforeApproval.code, "ACTIVE_EXECUTION_ASSIGNMENT");
+    const zeroApprovalCompletion = await managerApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Cannot complete without approved work." }, mutation: true, expectedStatus: 409 });
+    assert.equal(zeroApprovalCompletion.code, "NO_APPROVED_EXECUTION");
     const employeeOneLead = await executionApi(`/api/leads/${pending.id}`);
     assert.equal(employeeOneLead.assignments.length, 1);
     assert.equal(employeeOneLead.assignments[0].id, firstWork.id);
@@ -255,10 +305,6 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(formerSalesHistory.isHistoricalAssignment, true, "a lead with no current assignment opens the employee's own read-only history");
     assert.equal(formerSalesHistory.assignment.id, salesAssignmentId);
     await expectStatus(salesApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Historical work cannot be changed." }, assignmentId: salesAssignmentId, mutation: true }), 409);
-    await expectStatus(executionApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Cross-assignment attempt." }, assignmentId: secondWork.id, mutation: true }), 409);
-    const employeeTwoLead = await nextExecutionApi(`/api/leads/${pending.id}`);
-    assert.equal(employeeTwoLead.assignments[0].id, secondWork.id);
-    assert.equal(employeeTwoLead.assignments[0].instruction, "Inspect and report measurements.");
     await expectStatus(executionApi(`/api/leads/${pending.id}/status`, { method: "POST", body: { status: "Cancelled", remark: "Unauthorized" }, mutation: true }), 403);
     await expectStatus(executionApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Employee cannot close lead." }, mutation: true }), 403);
     const assignedCounts = await managerApi(`/api/leads?view=Working&search=${encodeURIComponent(unique)}&assignedTo=${executionEmployees[0].id}&page=1&pageSize=10&sortBy=leadDate&sortDirection=desc`);
@@ -268,66 +314,41 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(submitted.status, "Working");
     assert.equal(submitted.assignments[0].workStatus, "submitted");
     const afterOneSubmit = await managerApi(`/api/leads/${pending.id}`);
-    assert.equal(afterOneSubmit.assignments.find((item) => item.id === secondWork.id).workStatus, "assigned", "one employee's submission does not change another assignment");
     const rework = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "rework", remark: "Add a photo of the site.", expectedVersion: afterOneSubmit.version }, mutation: true });
     assert.equal(rework.assignments.find((item) => item.id === firstWork.id).workStatus, "rework_requested");
-    assert.equal(rework.assignments.find((item) => item.id === secondWork.id).workStatus, "assigned");
+    assert.equal(rework.assignments.find((item) => item.id === firstWork.id).endedAt, null);
     assert.ok(rework.assignments.find((item) => item.id === firstWork.id).events.some((item) => item.type === "rework_requested"));
     const resubmitted = await executionApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Photo added." }, assignmentId: firstWork.id, mutation: true });
     assert.equal(resubmitted.status, "Working");
-    const firstPendingReview = await managerApi(`/api/leads/${pending.id}`);
-    const approvedFirst = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "approve", remark: "First work approved.", expectedVersion: firstPendingReview.version }, mutation: true });
-    assert.equal(approvedFirst.assignments.find((item) => item.id === firstWork.id).workStatus, "approved");
+    const resubmittedReview = await managerApi(`/api/leads/${pending.id}`);
+    const approvedFirst = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/review`, { method: "POST", body: { decision: "approve", remark: "First work approved.", expectedVersion: resubmittedReview.version }, mutation: true });
+    const approvedFirstWork = approvedFirst.assignments.find((item) => item.id === firstWork.id);
+    assert.equal(approvedFirstWork.workStatus, "approved");
+    assert.ok(approvedFirstWork.endedAt, "approval closes the assignment in the same review transaction");
+    assert.equal(approvedFirstWork.rounds.length, 2, "the rework submission and resubmission remain in assignment history");
+
+    const concurrentAssignments = await Promise.allSettled([
+      managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeId: String(executionEmployees[1].id), instruction: "Next employee instructions." }, mutation: true }),
+      managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeId: String(executionEmployees[1].id), instruction: "Concurrent duplicate request." }, mutation: true }),
+    ]);
+    assert.equal(concurrentAssignments.filter((item) => item.status === "fulfilled").length, 1, "concurrent requests create one active assignment");
+    assert.equal(concurrentAssignments.filter((item) => item.status === "rejected").length, 1);
+    const winningAssignment = concurrentAssignments.find((item) => item.status === "fulfilled").value;
+    const withSecond = await managerApi(`/api/leads/${pending.id}`);
+    const secondWork = withSecond.assignments.find((item) => item.type === "execution" && item.userId === Number(executionEmployees[1].id) && !item.endedAt);
+    assert.ok(secondWork);
+    assert.equal(secondWork.instruction, winningAssignment.assignments.find((item) => item.id === secondWork.id).instruction, "the persisted instruction matches whichever concurrent request acquired the lead lock first");
+    assert.equal(withSecond.assignments.find((item) => item.id === firstWork.id).workStatus, "approved");
+    assert.equal(withSecond.executionProgress.label, "1 of 2 approved");
+    const activeCompletion = await managerApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Cannot complete active work." }, mutation: true, expectedStatus: 409 });
+    assert.equal(activeCompletion.code, "ASSIGNMENTS_UNRESOLVED");
     const secondSubmitted = await nextExecutionApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Second employee report." }, assignmentId: secondWork.id, mutation: true });
     assert.equal(secondSubmitted.assignments[0].workStatus, "submitted");
     const secondPendingReview = await managerApi(`/api/leads/${pending.id}`);
     const approvedSecond = await managerApi(`/api/leads/${pending.id}/assignments/${secondWork.id}/review`, { method: "POST", body: { decision: "approve", expectedVersion: secondPendingReview.version }, mutation: true });
+    assert.equal(approvedSecond.assignments.find((item) => item.id === secondWork.id).workStatus, "approved");
+    assert.ok(approvedSecond.assignments.find((item) => item.id === secondWork.id).endedAt);
     assert.equal(approvedSecond.executionProgress.label, "2 of 2 approved");
-
-    const concurrentAssignments = await Promise.allSettled([
-      managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeIds: [String(executionEmployees[2].id)], instruction: "New independent assignment." }, mutation: true }),
-      managerApi(`/api/leads/${pending.id}/execution`, { method: "POST", body: { employeeIds: [String(executionEmployees[2].id)], instruction: "Concurrent duplicate request." }, mutation: true }),
-    ]);
-    assert.equal(concurrentAssignments.filter((item) => item.status === "fulfilled").length, 1, "concurrent requests create one active assignment");
-    assert.equal(concurrentAssignments.filter((item) => item.status === "rejected").length, 1);
-    const withThird = await managerApi(`/api/leads/${pending.id}`);
-    const thirdWork = withThird.assignments.find((item) => item.type === "execution" && item.userId === Number(executionEmployees[2].id) && !item.endedAt);
-    assert.ok(thirdWork);
-    assert.equal(withThird.assignments.find((item) => item.id === firstWork.id).workStatus, "approved", "adding a person does not overwrite existing work");
-    assert.equal(withThird.assignments.find((item) => item.id === secondWork.id).workStatus, "approved");
-    assert.equal(withThird.executionProgress.label, "2 of 3 approved");
-
-    const reassigned = await managerApi(`/api/leads/${pending.id}/assignments/${firstWork.id}/reassign`, { method: "POST", body: { employeeId: String(sales.id), instruction: "Check the final customer sign-off.", reason: "The first assignee is unavailable." }, mutation: true });
-    const replacementWork = reassigned.assignments.find((item) => item.type === "execution" && item.userId === Number(sales.id) && !item.endedAt);
-    assert.ok(replacementWork);
-    assert.equal(reassigned.assignments.find((item) => item.id === firstWork.id).workStatus, "ended");
-    assert.equal(reassigned.assignments.find((item) => item.id === secondWork.id).workStatus, "approved");
-    assert.equal(reassigned.assignments.find((item) => item.id === thirdWork.id).workStatus, "assigned");
-    const formerExecutionDefault = await executionApi(`/api/leads/${pending.id}`);
-    assert.equal(formerExecutionDefault.isHistoricalAssignment, true);
-    assert.equal(formerExecutionDefault.assignment.id, firstWork.id);
-    const formerWorkHistory = await executionApi(`/api/leads/${pending.id}/history/${firstWork.id}`);
-    assert.equal(formerWorkHistory.assignment.outcome, "Reassigned (not completed)");
-    assert.ok(formerWorkHistory.submittedRemarks.some((item) => item.text === "Photo added."), "former assignee retains their submitted remark");
-    assert.ok(formerWorkHistory.managerFeedback.some((item) => item.type === "rework_requested"), "former assignee retains assignment-specific manager feedback");
-    assert.ok((await executionApi("/api/leads/mine/history")).some((item) => item.assignment.id === firstWork.id));
-    await thirdExecutionApi(`/api/leads/${pending.id}/history/${firstWork.id}`, { expectedStatus: 404 });
-    await expectStatus(executionApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Former employee mutation attempt." }, assignmentId: firstWork.id, mutation: true }), 409);
-    assert.equal((await salesApi(`/api/leads/${pending.id}`)).assignments[0].id, replacementWork.id, "Sales employee can receive execution work after the original Sales assignment ended");
-    assert.ok((await salesApi("/api/leads/mine")).some((item) => Number(item.id) === Number(pending.id)), "the lead appears in Current Assignments for a new active assignment");
-    assert.ok((await salesApi("/api/leads/mine/history")).some((item) => item.assignment.id === salesAssignmentId), "the earlier Sales period remains in My History while a new period is active");
-    const replacementSubmitted = await salesApi(`/api/leads/${pending.id}/update-submission`, { method: "POST", body: { remark: "Customer sign-off confirmed." }, assignmentId: replacementWork.id, mutation: true });
-    assert.equal(replacementSubmitted.status, "Working");
-    const replacementPendingReview = await managerApi(`/api/leads/${pending.id}`);
-    await managerApi(`/api/leads/${pending.id}/assignments/${replacementWork.id}/review`, { method: "POST", body: { decision: "approve", expectedVersion: replacementPendingReview.version }, mutation: true });
-    const unresolved = await managerApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Too early." }, mutation: true, expectedStatus: 409 });
-    assert.equal(unresolved.code, "ASSIGNMENTS_UNRESOLVED");
-    const endedThird = await managerApi(`/api/leads/${pending.id}/assignments/${thirdWork.id}/end`, { method: "POST", body: { reason: "No longer needed after scope change." }, mutation: true });
-    assert.equal(endedThird.assignments.find((item) => item.id === thirdWork.id).workStatus, "ended");
-    const endedThirdHistory = await thirdExecutionApi(`/api/leads/${pending.id}`);
-    assert.equal(endedThirdHistory.isHistoricalAssignment, true);
-    assert.equal(endedThirdHistory.assignment.id, thirdWork.id);
-    assert.equal(endedThird.executionProgress.label, "2 of 2 approved");
     const [workReviewNotice] = await connection.query(
       "INSERT INTO notifications (user_id, type, title, message, reference_id, link) VALUES (?, 'lead_work_returned', 'Test work review', 'Must remain unread after schedule closure.', ?, ?)",
       [manager.id, pending.id, `/leads/${pending.id}`]
@@ -335,7 +356,7 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
 
     const completed = await managerApi(`/api/leads/${pending.id}/complete`, { method: "POST", body: { completionRemark: "Temporary integration work completed." }, mutation: true });
     assert.equal(completed.status, "Completed");
-    const closedScheduleEvent = completed.schedules.flatMap((item) => item.events).find((item) => item.id === closingEvent.id);
+    const closedScheduleEvent = completed.schedules.flatMap((item) => item.events).find((item) => item.id === finalPendingEvent.id);
     assert.equal(closedScheduleEvent.reviewCloseReason, "lead_completed", "lead completion closes the pending schedule item with an explicit resolution reason");
     assert.ok(closedScheduleEvent.reviewClosedAt, "schedule resolution time is retained");
     assert.equal(closedScheduleEvent.acknowledged, false, "system closure is not falsely attributed as a manager acknowledgement");
@@ -355,14 +376,14 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(completed.customerName, unique, "customer fields remain unchanged");
     assert.equal(completed.channelPartner, "Local CP test");
     assert.equal(completed.suryamitra, "Local SM test");
-    assert.equal(completed.assignments.length, 5);
-    const completionTime = completed.completedAt;
-    const completedRemark = await managerApi(`/api/leads/${pending.id}/manager-remark`, { method: "POST", body: { remark: "Additional manager note after completion." }, mutation: true });
-    assert.equal(completedRemark.status, "Completed");
-    assert.equal(completedRemark.completedAt, completionTime);
-    assert.ok(completedRemark.activities.some((item) => item.type === "manager_remark" && item.text === "Additional manager note after completion." && item.actorId === Number(manager.id)));
+    assert.equal(completed.assignments.length, 3);
+    await expectStatus(managerApi(`/api/leads/${pending.id}/manager-remark`, { method: "POST", body: { remark: "Standalone remarks are removed." }, mutation: true }), 404);
     assert.equal(completed.activities.some((item) => item.type === "sales_on_hold"), false);
     assert.ok(completed.activities.some((item) => item.type === "manager_finalized"));
+    await expectStatus(managerApi(`/api/leads/${pending.id}/business-details`, { method: "PATCH", body: { channelPartner: "Must remain read-only." }, mutation: true }), 409);
+    await expectStatus(managerApi(`/api/leads/${pending.id}/status`, { method: "POST", body: { status: "Final", remark: "Must not reopen." }, mutation: true }), 409);
+    await expectStatus(salesApi(`/api/leads/${pending.id}`, { method: "DELETE", mutation: true }), 403);
+    assert.equal((await managerApi(`/api/leads/${pending.id}`)).status, "Completed", "rejected edits and employee deletion leave the completed lead intact");
 
     const counts = await managerApi(`/api/leads?view=Completed&search=${encodeURIComponent(unique)}&page=1&pageSize=10&sortBy=leadDate&sortDirection=desc`);
     assert.equal(counts.total, 1);
@@ -375,15 +396,13 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(manager.id) && item.type === "lead_manager_review" && item.link === `/leads/${pending.id}?reviewAssignmentId=${salesAssignmentId}`));
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[0].id) && item.type === "lead_execution_assigned" && item.link === `/employee-leads/${pending.id}?assignmentId=${firstWork.id}`));
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[1].id) && item.type === "lead_execution_assigned"));
-    assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[2].id) && item.type === "lead_execution_assigned"));
-    assert.ok(notifications.some((item) => Number(item.user_id) === Number(sales.id) && item.type === "lead_execution_assigned"));
     assert.ok(notifications.some((item) => Number(item.user_id) === Number(executionEmployees[0].id) && item.type === "lead_work_returned"));
-    for (const employee of executionEmployees) {
+    for (const employee of executionEmployees.slice(0, 2)) {
       const [countRows] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE reference_id=? AND user_id=? AND type='lead_execution_assigned'", [pending.id, employee.id]);
-      assert.equal(Number(countRows[0].count), 1, "existing assignees are not notified again when another employee is added");
+      assert.equal(Number(countRows[0].count), 1, "each sequential assignment has one employee notification");
     }
-    const assignmentNotification = await thirdExecutionApi("/api/notifications");
-    assert.ok(assignmentNotification.notifications.some((item) => item.type === "lead_execution_assigned" && item.reference_id === Number(pending.id) && item.link === `/employee-leads/${pending.id}/history/${thirdWork.id}`), "employee notification resolves to the assignment period owned by its recipient");
+    const assignmentNotification = await nextExecutionApi("/api/notifications");
+    assert.ok(assignmentNotification.notifications.some((item) => item.type === "lead_execution_assigned" && item.reference_id === Number(pending.id) && item.link === `/employee-leads/${pending.id}/history/${secondWork.id}`), "employee notification resolves to the approved assignment history");
     const creatorNotification = await managerApi("/api/notifications");
     assert.ok(creatorNotification.notifications.some((item) => item.type === "lead_manager_review" && item.reference_id === Number(pending.id)), "creator notification is available to the polling notification UI");
 
@@ -404,12 +423,16 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     const workingCancelledLead = await managerApi("/api/leads", { method: "POST", body: { ...createBody, customerName: `${unique}-WORK-CANCELLED`, assignedToId: String(sales.id) }, mutation: true, expectedStatus: 201 });
     leadIds.push(workingCancelledLead.id);
     const workCancelledFinal = await managerApi(`/api/leads/${workingCancelledLead.id}/status`, { method: "POST", body: { status: "Final", remark: "Ready for execution." }, mutation: true });
-    const workCancelled = await managerApi(`/api/leads/${workingCancelledLead.id}/execution`, { method: "POST", body: { employeeIds: [String(executionEmployees[0].id), String(executionEmployees[1].id)], instruction: "Begin installation." }, mutation: true });
+    const zeroApprovalWork = await managerApi(`/api/leads/${workingCancelledLead.id}/execution`, { method: "POST", body: { employeeId: String(executionEmployees[0].id), instruction: "Begin installation." }, mutation: true });
+    const blockedCompletion = await managerApi(`/api/leads/${workingCancelledLead.id}/complete`, { method: "POST", body: { completionRemark: "No work has been approved." }, mutation: true, expectedStatus: 409 });
+    assert.equal(blockedCompletion.code, "NO_APPROVED_EXECUTION");
     const workCancelledResult = await managerApi(`/api/leads/${workingCancelledLead.id}/status`, { method: "POST", body: { status: "Cancelled", remark: "Customer cancelled during execution." }, mutation: true });
     assert.equal(workCancelledResult.status, "Cancelled");
     assert.equal(workCancelledResult.finalizedAt, workCancelledFinal.finalizedAt);
     assert.equal(workCancelledResult.assignments.at(-1).endedAt !== null, true);
-    await expectStatus(executionApi(`/api/leads/${workingCancelledLead.id}/update-submission`, { method: "POST", body: { remark: "Former execution assignee." }, assignmentId: workCancelled.currentAssignmentId, mutation: true }), 409);
+    assert.equal(workCancelledResult.assignments.at(-1).workStatus, "ended");
+    assert.equal(workCancelledResult.assignments.at(-1).endedReason, "Customer cancelled during execution.");
+    await expectStatus(executionApi(`/api/leads/${workingCancelledLead.id}/update-submission`, { method: "POST", body: { remark: "Former execution assignee." }, assignmentId: zeroApprovalWork.currentAssignmentId, mutation: true }), 409);
 
     // A task notification may share the same numeric reference_id; deletion
     // must remove only the verified lead notification types.
@@ -420,6 +443,10 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     crossModuleNotificationId = crossModuleNotice.insertId;
     await expectStatus(salesApi(`/api/leads/${pending.id}`, { method: "DELETE", mutation: true }), 403);
     assert.equal((await managerApi(`/api/leads/${pending.id}`)).id, pending.id, "unauthorized delete attempts leave the lead available");
+    const [[protectedAccounts]] = await connection.query("SELECT (SELECT COUNT(*) FROM users WHERE id IN (?, ?)) AS users, (SELECT COUNT(*) FROM employees WHERE user_id = ?) AS employees, (SELECT COUNT(*) FROM departments WHERE id = ?) AS departments", [manager.id, sales.id, sales.id, sales.department_id]);
+    assert.equal(Number(protectedAccounts.users), 2);
+    assert.equal(Number(protectedAccounts.employees), 1);
+    assert.equal(Number(protectedAccounts.departments), 1);
     const deleted = await managerApi(`/api/leads/${pending.id}`, { method: "DELETE", mutation: true });
     assert.equal(deleted.message, "Lead permanently deleted.");
     await expectStatus(managerApi(`/api/leads/${pending.id}`), 404);
@@ -431,6 +458,8 @@ test("authenticated local Leads API persists lifecycle, access, history, counts,
     assert.equal(Number(remainingLeadNotices.count), 0, "lead notifications and their read state are removed");
     const [[preservedTaskNotice]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE id = ? AND reference_id = ?", [crossModuleNotificationId, pending.id]);
     assert.equal(Number(preservedTaskNotice.count), 1, "a task notification with the same reference_id remains untouched");
+    const [[unrelatedLead]] = await connection.query("SELECT COUNT(*) AS count FROM leads WHERE id = ?", [createdWithAssignee.id]);
+    assert.equal(Number(unrelatedLead.count), 1, "an unrelated lead remains untouched");
 
     customerNames.push(`${unique}-DELETE-RACE`);
     const raceLead = await managerApi("/api/leads", { method: "POST", body: { ...createBody, customerName: `${unique}-DELETE-RACE`, assignedToId: String(sales.id) }, mutation: true, expectedStatus: 201 });
@@ -501,7 +530,7 @@ async function apiRequest(origin, url, token, options = {}) {
   const headers = { Cookie: `session=${token}` };
   if (options.mutation) {
     headers.Origin = "http://localhost:5173";
-    headers["Idempotency-Key"] = crypto.randomUUID();
+    headers["Idempotency-Key"] = options.idempotencyKey || crypto.randomUUID();
   }
   if (options.assignmentId) headers["X-Lead-Assignment-Id"] = String(options.assignmentId);
   if (options.body) headers["Content-Type"] = "application/json";

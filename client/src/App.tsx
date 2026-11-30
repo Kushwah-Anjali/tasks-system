@@ -25,6 +25,7 @@ import ScheduledLeads from "./pages/ScheduledLeads";
 import EmployeeAssignmentHistory from "./pages/EmployeeAssignmentHistory";
 
 import { getCurrentUser } from "./utils/authStorage";
+import ResultNavigationBridge from "./components/layout/ResultNavigationBridge";
 
 function HomeRedirect() {
     const user = getCurrentUser();
@@ -54,6 +55,8 @@ function HomeRedirect() {
 
 export default function App() {
     return (
+        <>
+        <ResultNavigationBridge />
         <Routes>
             {/* Default route */}
             <Route
@@ -178,5 +181,6 @@ export default function App() {
                 element={<HomeRedirect />}
             />
         </Routes>
+        </>
     );
 }

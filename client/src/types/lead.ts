@@ -2,8 +2,9 @@ export const LEAD_STATUSES = ["Pending", "Follow-up", "On Hold", "Final", "Worki
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 export const LEAD_VIEWS = ["All", ...LEAD_STATUSES] as const;
 export type LeadView = (typeof LEAD_VIEWS)[number];
-export const LEAD_SOURCES = ["Phone", "WhatsApp", "Website", "Referral", "Walk-in", "Other"] as const;
-export type LeadSource = (typeof LEAD_SOURCES)[number];
+export const LEAD_SOURCES = ["Referral", "Channel Sales", "Other", "Team Member"] as const;
+export type LeadSource = (typeof LEAD_SOURCES)[number] | "Phone" | "WhatsApp" | "Website" | "Walk-in";
+export const OTHER_SOURCE_DETAILS = ["Social Media", "Phone", "WhatsApp", "Walk-in", "Other"] as const;
 export const LEAD_TYPES = ["Residential", "Commercial"] as const;
 export type LeadType = (typeof LEAD_TYPES)[number];
 
@@ -16,6 +17,7 @@ export interface Assignee {
   demo?: boolean;
 }
 export interface Department { id: string; name: string; }
+export interface LeadSourceMember { id: number; fullName: string; email: string; role: "employee" | "manager"; department: string; }
 
 export interface LeadActivity {
   id: string;
@@ -87,12 +89,29 @@ export interface EmployeeAssignmentHistory {
   leadId: number;
   leadReference: string;
   customerName: string;
+  phone: string;
+  alternatePhone: string;
+  address: string;
+  referredBy: string;
+  referrerPhone: string;
+  source: LeadSource | null;
+  sourceDetail: string | null;
+  sourceTeamMemberId: number | null;
+  sourceTeamMemberName: string | null;
+  channelPartner: string;
+  suryamitra: string;
+  createdBy: string;
+  createdAt: string | null;
+  completedAt: string | null;
+  ageDays: number | null;
+  latestRemark: string;
   leadType: LeadType | "Not specified";
-  leadDate: string;
+  leadDate: string | null;
   overallLeadStatus: LeadStatus;
   assignment: {
     id: number;
     userId: number;
+    employeeName: string;
     type: "sales" | "execution";
     department: string;
     instruction: string | null;
@@ -112,6 +131,57 @@ export interface EmployeeAssignmentHistory {
   managerFeedback: LeadActivity[];
   events: LeadActivity[];
 }
+export interface EmployeeLeadListRow {
+  leadId: number;
+  assignmentId: number;
+  historical: boolean;
+  leadReference: string;
+  customerName: string;
+  phone: string;
+  alternatePhone: string;
+  address: string;
+  leadType: LeadType | "Not specified";
+  createdBy: string;
+  assignedTo: string;
+  myAssignment: string;
+  workStatus: LeadAssignment["workStatus"];
+  latestRemark: string;
+  source: LeadSource | null;
+  sourceDetail: string;
+  sourceTeamMemberId: number | null;
+  sourceTeamMemberName: string;
+  referredBy?: string;
+  referrerPhone?: string;
+  channelPartner?: string;
+  suryamitra?: string;
+  referral: string;
+  dueDate: string | null;
+  ageDays: number | null;
+  leadDate: string | null;
+  createdAt: string | null;
+  completedAt: string | null;
+  completed: boolean;
+  assignmentDurationDays: number | null;
+  instruction: string;
+  assignmentType: LeadAssignment["type"];
+  startedAt: string | null;
+  endedAt: string | null;
+}
+export interface EmployeeLeadListQuery {
+  search: string;
+  leadType: "all" | LeadType;
+  page: number;
+  pageSize: 10 | 25 | 50;
+  sortBy: "customerName" | "address" | "leadType" | "createdBy" | "assignedTo" | "myAssignment" | "latestRemark" | "referral" | "dueDate" | "ageDays";
+  sortDirection: "asc" | "desc";
+}
+export interface EmployeeLeadListResponse {
+  rows: EmployeeLeadListRow[];
+  total: number;
+  count: number;
+  page: number;
+  pageSize: number;
+}
 export interface Lead {
   id: string;
   customerName: string;
@@ -119,20 +189,24 @@ export interface Lead {
   alternatePhone: string;
   address: string;
   source: LeadSource | null;
-  referredBy: string;
-  referrerPhone: string;
+  sourceDetail: string | null;
+  sourceTeamMemberId: number | null;
+  sourceTeamMemberName: string | null;
+  sourceSchemaVersion?: number | null;
+  referredBy: string | null;
+  referrerPhone: string | null;
   channelPartner: string | null;
   suryamitra: string | null;
   leadType: LeadType | "Not specified";
-  department: string;
-  initialDepartment: string;
-  leadDate: string;
+  department: string | null;
+  initialDepartment: string | null;
+  leadDate: string | null;
   status: LeadStatus;
   initialRemark: string;
   latestRemark: string;
   nextFollowUp: string | null;
-  createdAt: string;
-  createdBy: string;
+  createdAt: string | null;
+  createdBy: string | null;
   creatorId: number;
   assignedToId: string | null;
   assignedToName: string | null;
@@ -154,7 +228,7 @@ export interface Lead {
   cancelledAt: string | null;
   completedAt: string | null;
   completedBy: string | null;
-  ageDays: number;
+  ageDays: number | null;
   version: number;
   currentAssignmentId: number | null;
   assignments: LeadAssignment[];
@@ -169,13 +243,15 @@ export interface CreateLeadInput {
   alternatePhone: string;
   address: string;
   source: LeadSource | null;
+  sourceDetail?: string | null;
+  sourceTeamMemberId?: number | null;
   leadType: LeadType;
-  referredBy: string;
-  referrerPhone: string;
-  channelPartner: string;
-  suryamitra: string;
+  referredBy?: string;
+  referrerPhone?: string;
+  channelPartner?: string;
+  suryamitra?: string;
   leadDate: string;
-  nextFollowUp: string | null;
+  firstContact?: { action: "call" | "visit"; date: string; time?: string; note?: string } | null;
   initialRemark: string;
   assignedToId: string | null;
 }
@@ -187,7 +263,7 @@ export interface LeadListQuery {
   leadType: "all" | LeadType;
   page: number;
   pageSize: number;
-  sortBy: "customerName" | "leadType" | "status" | "leadDate" | "nextFollowUp" | "assignedToName" | "ageDays" | "latestRemark";
+  sortBy: "customerName" | "address" | "leadType" | "createdBy" | "status" | "leadDate" | "nextFollowUp" | "assignedToName" | "referral" | "ageDays" | "latestRemark";
   sortDirection: "asc" | "desc";
 }
 export interface LeadListResponse { leads: Lead[]; total: number; page: number; pageSize: number; counts: Record<LeadView, number>; reviewCount: number; }

@@ -44,8 +44,13 @@
 .app-modal textarea { line-height: 1.65; min-height: 7rem; }
 .app-modal :is(input, select, textarea) { font-size: 1rem; }
 .app-modal button:not([aria-label]) { min-height: 2.625rem; }
-.swal2-container.swal2-top-end { padding: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)); pointer-events: none; }
-.swal2-container.swal2-top-end .swal2-popup.app-toast { pointer-events: auto; max-width: min(25rem, calc(100vw - 1.5rem)); }
+.swal2-container.app-result-container { padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+.swal2-popup.app-result-dialog { box-sizing: border-box; width: min(28rem, calc(100vw - 2rem)); border-radius: 1.25rem; padding: 1.5rem; }
+.app-result-dialog .app-result-title { margin-top: .75rem; color: #0f172a; font-size: 1.25rem; font-weight: 700; }
+.app-result-dialog .app-result-message { margin: .5rem 0 0; color: #475569; font-size: .9375rem; overflow-wrap: anywhere; }
+.app-result-dialog .app-result-confirm { min-width: 6rem; min-height: 2.75rem; margin-top: 1rem; border: 0; border-radius: .75rem; padding: .625rem 1.25rem; background: #2563eb; color: white; font-size: .9375rem; font-weight: 650; }
+.app-result-dialog .app-result-confirm:hover { background: #1d4ed8; }
+.app-result-dialog .app-result-confirm:focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
 .app-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #e2e8f0; }
 .app-info-grid > div { min-width: 0; padding: 1.25rem 1.5rem; background: white; }
 .app-info-grid dt { display: flex; align-items: center; gap: .5rem; margin-bottom: .65rem; font-size: .875rem; font-weight: 500; color: #64748b; }
@@ -70,3 +75,22 @@
     .app-action-table tr:hover td:last-child { background: #f5f8fc; }
     .app-action-table .task-row-attention td:last-child { background: #fffbeb; }
 }
+
+/* One scroll surface; native scroll chaining keeps the page usable at edges. */
+.lead-table-scroll { max-width: 100%; max-height: min(60dvh, 640px); overflow: auto; scrollbar-color: #94a3b8 #f1f5f9; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.lead-table-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.lead-table-scroll::-webkit-scrollbar-thumb { border: 2px solid #f1f5f9; border-radius: 999px; background: #94a3b8; }
+.lead-cell-frame { height: 104px; min-height: 104px; }
+.lead-cell-content { box-sizing: border-box; width: 100%; padding: 3px 4px; color: #334155; font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
+.lead-table-scroll:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
+.lead-table-scroll table { border-collapse: separate; border-spacing: 0; }
+.lead-table-scroll .app-table th { padding: .5rem; white-space: normal; background: #f8fafc; }
+.lead-table-scroll .app-table td { padding: .25rem; background: white; transition: background-color 120ms; }
+.lead-table-scroll .lead-data-row { cursor: pointer; }
+.lead-table-scroll .lead-data-row:hover td { background: #f1f5f9; }
+.lead-table-scroll td:first-child, .lead-table-scroll th:first-child { box-shadow: 1px 0 0 #e2e8f0; }
+.lead-table-scroll.is-panning, .lead-table-scroll.is-panning * { cursor: grabbing; user-select: none; }
+
+.lead-table-scroll .app-table td { white-space: normal; }
+.lead-table-scroll .app-table td:first-child { min-width: 190px; }
+.lead-table-scroll .lead-cell-content > p:first-child { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

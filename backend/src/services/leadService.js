@@ -1,18 +1,25 @@
 const db = require("../config/db");
 const policy = require("./leadPolicy");
+const { leadStatusLabel, contactActionLabel } = require("./leadPresentation");
 const { presentActivity } = require("./leadActivityPresentation");
-const { assignmentRounds } = require("./assignmentTiming");
+const { assignmentRounds, calendarDays } = require("./assignmentTiming");
+
+const SCHEDULE_REVIEW_EVENT_TYPES = "'created','changed','outcome'";
+const scheduleReviewEventPredicate = (eventAlias, leadAlias) => `${eventAlias}.manager_acknowledged_at IS NULL AND ${eventAlias}.review_close_reason IS NULL AND ${eventAlias}.event_type IN (${SCHEDULE_REVIEW_EVENT_TYPES}) AND ${leadAlias}.status <> 'Completed'`;
 
 const SORT_COLUMNS = {
   customerName: "l.customer_name",
+  address: "l.address",
   leadType: "l.lead_type",
+  createdBy: "creator.full_name",
   // Stable workflow order used by both the manager list and its export.
   status: "FIELD(l.status, 'Pending', 'Follow-up', 'On Hold', 'Final', 'Working', 'Completed', 'Cancelled')",
   leadDate: "l.lead_date",
-  nextFollowUp: "COALESCE((SELECT MIN(active_schedule.scheduled_date) FROM lead_sales_followups active_schedule WHERE active_schedule.lead_id = l.id AND active_schedule.status = 'pending'), CASE WHEN EXISTS (SELECT 1 FROM lead_sales_followups prior_schedule WHERE prior_schedule.lead_id = l.id) THEN NULL ELSE l.next_follow_up_date END)",
-  assignedToName: "CASE WHEN l.needs_creator_review = 1 OR NOT EXISTS (SELECT 1 FROM lead_assignments current_assignment WHERE current_assignment.lead_id = l.id AND current_assignment.ended_at IS NULL) THEN creator.full_name ELSE COALESCE((SELECT GROUP_CONCAT(assigned_user.full_name ORDER BY assigned_user.full_name SEPARATOR ', ') FROM lead_assignments assigned_work INNER JOIN users assigned_user ON assigned_user.id = assigned_work.user_id WHERE assigned_work.lead_id = l.id AND assigned_work.ended_at IS NULL), creator.full_name) END",
+  nextFollowUp: "(SELECT MIN(active_schedule.scheduled_date) FROM lead_sales_followups active_schedule WHERE active_schedule.lead_id = l.id AND active_schedule.status = 'pending' AND (active_schedule.assignment_id IS NULL OR EXISTS (SELECT 1 FROM lead_assignments schedule_assignment WHERE schedule_assignment.id = active_schedule.assignment_id AND schedule_assignment.assignment_type = 'sales' AND schedule_assignment.ended_at IS NULL)) AND l.status IN ('Pending','Follow-up'))",
+  assignedToName: "(SELECT GROUP_CONCAT(assigned_user.full_name ORDER BY assigned_user.full_name SEPARATOR ', ') FROM lead_assignments assigned_work INNER JOIN users assigned_user ON assigned_user.id = assigned_work.user_id WHERE assigned_work.lead_id = l.id AND assigned_work.ended_at IS NULL)",
   latestRemark: "l.latest_remark",
-  ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(DATE_ADD(l.completed_at, INTERVAL 330 MINUTE)) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, l.lead_date))",
+  referral: "CONCAT_WS(' ', NULLIF(l.source, ''), NULLIF(l.source_detail, ''), NULLIF((SELECT source_member.full_name FROM users source_member WHERE source_member.id = l.source_team_member_user_id), ''), NULLIF(l.referred_by, ''), NULLIF(l.referrer_phone, ''), NULLIF(l.channel_partner, ''), NULLIF(l.suryamitra, ''))",
+  ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(l.completed_at) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, COALESCE(DATE(l.created_at), l.lead_date)))",
 };
 
 const withTransaction = async (work) => {
@@ -40,6 +47,10 @@ const lockLead = async (connection, leadId) => {
   if (!rows.length) throw new policy.LeadError("Lead not found.", 404, "NOT_FOUND");
   return rows[0];
 };
+const assertLeadMutable = (lead, { allowCancelled = false, allowCompleted = false } = {}) => {
+  if (lead.status === "Completed" && !allowCompleted) throw new policy.LeadError("This lead is completed and can no longer be changed.", 409, "LEAD_COMPLETED");
+  if (lead.status === "Cancelled" && !allowCancelled) throw new policy.LeadError("This lead is cancelled and can no longer be changed.", 409, "LEAD_CANCELLED");
+};
 
 const lockCurrentAssignment = async (connection, leadId) => {
   const [rows] = await connection.query(
@@ -50,6 +61,16 @@ const lockCurrentAssignment = async (connection, leadId) => {
      ORDER BY a.id DESC LIMIT 1 FOR UPDATE`, [leadId]
   );
   return rows[0] || null;
+};
+
+const lockActiveSalesAssignments = async (connection, leadId) => {
+  const [rows] = await connection.query(
+    `SELECT a.*, d.name AS department_name
+     FROM lead_assignments a INNER JOIN departments d ON d.id = a.department_id
+     WHERE a.lead_id = ? AND a.assignment_type = 'sales' AND a.ended_at IS NULL
+     ORDER BY a.id ASC FOR UPDATE`, [leadId]
+  );
+  return rows;
 };
 
 const lockCurrentAssignments = async (connection, leadId) => {
@@ -71,6 +92,16 @@ const lockAssignment = async (connection, leadId, assignmentId) => {
   return rows[0];
 };
 
+const lockActiveSalesAssignmentForUser = async (connection, leadId, userId) => {
+  const [rows] = await connection.query(
+    `SELECT a.*, d.name AS department_name FROM lead_assignments a
+     INNER JOIN departments d ON d.id = a.department_id
+     WHERE a.lead_id = ? AND a.user_id = ? AND a.assignment_type = 'sales' AND a.ended_at IS NULL
+     ORDER BY a.id DESC LIMIT 1 FOR UPDATE`, [leadId, userId]
+  );
+  return rows[0] || null;
+};
+
 const ensureUnusedRequest = async (connection, requestKey) => {
   const [rows] = await connection.query("SELECT id FROM lead_activities WHERE request_key = ? LIMIT 1 FOR UPDATE", [requestKey]);
   if (rows.length) throw new policy.LeadError("This request was already processed. Refresh the lead.", 409, "DUPLICATE_REQUEST");
@@ -89,12 +120,13 @@ const addActivity = async (connection, { leadId, actorId, type, message, metadat
   );
 };
 
-const notify = async (connection, { recipientId, actorId, leadId, assignmentId = null, scheduleId = null, type, title, message }) => {
+const notify = async (connection, { recipientId, actorId, leadId, assignmentId = null, scheduleId = null, scheduleEventId = null, type, title, message }) => {
   if (!recipientId || Number(recipientId) === Number(actorId)) return;
   const [recipients] = await connection.query("SELECT role FROM users WHERE id = ? LIMIT 1", [recipientId]);
   if (!recipients.length) return;
+  const reviewQuery = scheduleEventId ? `?reviewScheduleId=${scheduleEventId}${scheduleId ? `&scheduleId=${scheduleId}` : ""}` : scheduleId ? `?reviewScheduleId=${scheduleId}` : assignmentId ? `?reviewAssignmentId=${assignmentId}` : "";
   const link = recipients[0].role === "manager"
-    ? `/leads/${leadId}${scheduleId ? `?reviewScheduleId=${scheduleId}` : assignmentId ? `?reviewAssignmentId=${assignmentId}` : ""}`
+    ? `/leads/${leadId}${reviewQuery}`
     : assignmentId && ["lead_work_approved", "lead_assignment_ended", "lead_completed"].includes(type)
       ? `/employee-leads/${leadId}/history/${assignmentId}`
       : `/employee-leads/${leadId}${assignmentId ? `?assignmentId=${assignmentId}${scheduleId ? `&scheduleId=${scheduleId}` : ""}` : ""}`;
@@ -134,18 +166,6 @@ const getActiveSalesEmployee = async (connection, userId, lock = false) => {
   return rows[0];
 };
 
-const getActiveEmployee = async (connection, userId, lock = false) => {
-  const [rows] = await connection.query(
-    `SELECT u.id, u.full_name, u.email, e.department_id, d.name AS department_name
-     FROM users u INNER JOIN employees e ON e.user_id = u.id
-     INNER JOIN departments d ON d.id = e.department_id
-     WHERE u.id = ? AND u.role = 'employee' AND u.status = 'approved' AND u.is_active = 1
-     LIMIT 1${lock ? " FOR UPDATE" : ""}`, [userId]
-  );
-  if (!rows.length) throw new policy.LeadError(`Employee account ${userId} is inactive or unavailable.`, 422, "INVALID_ASSIGNEE");
-  return rows[0];
-};
-
 const insertAssignment = async (connection, { leadId, employee, departmentId, type, actorId, instruction }) => {
   const [result] = await connection.query(
     `INSERT INTO lead_assignments
@@ -178,7 +198,7 @@ const parseMetadata = (value) => {
   try { return JSON.parse(value); } catch { return null; }
 };
 
-const scheduleEventLabel = (type) => ({ created: "Schedule created", changed: "Schedule changed", outcome: "Follow-up outcome", cancelled: "Schedule cancelled" })[type] || "Schedule update";
+const scheduleEventLabel = (type) => ({ created: "Schedule created", changed: "Schedule changed", outcome: "Contact outcome", cancelled: "Schedule cancelled" })[type] || "Schedule update";
 const loadLeadSchedules = async (connection, leadId, assignmentIds = null) => {
   const leadIds = Array.isArray(leadId) ? leadId : [leadId];
   if (!leadIds.length) return [];
@@ -191,16 +211,16 @@ const loadLeadSchedules = async (connection, leadId, assignmentIds = null) => {
   }
   const [schedules] = await connection.query(
     `SELECT s.*, creator.full_name AS created_by_name, updater.full_name AS updated_by_name,
-            a.user_id AS assigned_user_id, employee.full_name AS employee_name,
+            a.user_id AS assigned_user_id, COALESCE(employee.full_name, responsible.full_name) AS employee_name,
             (SELECT COUNT(*) FROM lead_sales_followup_events e
-             WHERE e.schedule_id = s.id AND e.manager_acknowledged_at IS NULL AND e.review_close_reason IS NULL
-               AND e.event_type IN ('created','changed','outcome')
-               AND EXISTS (SELECT 1 FROM leads active_lead WHERE active_lead.id = e.lead_id AND active_lead.status <> 'Completed')) AS pending_review_count
+             WHERE e.schedule_id = s.id AND ${scheduleReviewEventPredicate("e", "schedule_lead")}) AS pending_review_count
      FROM lead_sales_followups s
      LEFT JOIN users creator ON creator.id = s.created_by_user_id
      LEFT JOIN users updater ON updater.id = s.updated_by_user_id
      LEFT JOIN lead_assignments a ON a.id = s.assignment_id
      LEFT JOIN users employee ON employee.id = a.user_id
+     LEFT JOIN leads schedule_lead ON schedule_lead.id = s.lead_id
+     LEFT JOIN users responsible ON responsible.id = schedule_lead.created_by_user_id
      WHERE s.lead_id IN (${leadIds.map(() => "?").join(",")})${assignmentFilter} ORDER BY s.id DESC`, params
   );
   if (!schedules.length) return [];
@@ -231,14 +251,18 @@ const loadLeadSchedules = async (connection, leadId, assignmentIds = null) => {
 
 const mapLead = (row, assignments, activities, assignmentEvents = []) => ({
   id: String(row.id), customerName: row.customer_name, phone: row.customer_phone, address: row.address,
-  source: row.source, referredBy: row.referred_by || "", referrerPhone: row.referrer_phone || "",
+  source: row.source || null, sourceDetail: row.source_detail || null,
+  sourceTeamMemberId: row.source_team_member_user_id == null ? null : Number(row.source_team_member_user_id),
+  sourceTeamMemberName: row.source_team_member_name || null,
+  sourceSchemaVersion: row.source_schema_version == null ? null : Number(row.source_schema_version),
+  referredBy: row.referred_by || null, referrerPhone: row.referrer_phone || null,
   alternatePhone: row.customer_alternate_phone || "",
-  channelPartner: row.channel_partner, suryamitra: row.suryamitra, leadType: row.lead_type || "Not specified", department: row.current_department_name || row.initial_department_name,
-  initialDepartment: row.initial_department_name, leadDate: row.lead_date,
+  channelPartner: row.channel_partner || null, suryamitra: row.suryamitra || null, leadType: row.lead_type || "Not specified", department: row.current_department_name || row.initial_department_name || null,
+  initialDepartment: row.initial_department_name || null, leadDate: row.lead_date || null,
   status: row.status, initialRemark: row.initial_remark, latestRemark: row.latest_remark,
-  nextFollowUp: Object.hasOwn(row, "effective_next_follow_up_date") ? row.effective_next_follow_up_date : row.next_follow_up_date, createdAt: row.created_at, createdBy: row.creator_name,
+  nextFollowUp: row.effective_next_follow_up_date ?? null, createdAt: row.created_at || null, createdBy: row.creator_name || null,
   creatorId: Number(row.created_by_user_id), assignedToId: row.status === "Working" ? null : (row.assigned_to_user_id === null ? null : String(row.assigned_to_user_id)),
-  assignedToName: assignments.filter((item) => !item.ended_at).map((item) => item.employee_name).join(", ") || row.assignee_name || null,
+  assignedToName: assignments.filter((item) => !item.ended_at).map((item) => item.employee_name).join(", ") || null,
   assignedDepartmentId: row.status === "Working" ? null : (row.assigned_department_id === null ? null : Number(row.assigned_department_id)),
   assignedDepartment: [...new Set(assignments.filter((item) => !item.ended_at).map((item) => item.department_name))].join(", ") || row.current_department_name || null,
   lastAssigneeName: row.last_assignee_name || null,
@@ -247,11 +271,11 @@ const mapLead = (row, assignments, activities, assignmentEvents = []) => ({
   needsCreatorReview: Boolean(Number(row.needs_creator_review)), reviewKind: row.review_kind, heldFromStatus: row.held_from_status || null,
   finalizedAt: row.finalized_at,
   workStartedAt: row.work_started_at, workReviewPending: assignments.some((item) => !item.ended_at && item.work_status === "submitted"),
-  needsAssignmentReviewCount: assignments.filter((item) => item.work_status === "submitted").length + (Number(row.needs_creator_review) === 1 && row.review_kind === "manager_update" && !assignments.some((item) => item.assignment_type === "sales" && item.work_status === "submitted") && activities.some((activity) => activity.event_type === "employee_update_submitted" && assignments.some((item) => Number(item.id) === Number(activity.metadata?.assignmentId))) ? 1 : 0),
+  needsAssignmentReviewCount: assignments.filter((item) => !item.ended_at && item.work_status === "submitted").length + (Number(row.needs_creator_review) === 1 && row.review_kind === "manager_update" && !assignments.some((item) => item.assignment_type === "sales" && !item.ended_at && item.work_status === "submitted") && activities.some((activity) => activity.event_type === "employee_update_submitted" && assignments.some((item) => item.assignment_type === "sales" && !item.ended_at && Number(item.id) === Number(activity.metadata?.assignmentId))) ? 1 : 0),
   scheduleReviewCount: Number(row.schedule_review_count || 0),
-  needsReviewCount: assignments.filter((item) => item.work_status === "submitted").length + (Number(row.needs_creator_review) === 1 && row.review_kind === "manager_update" && !assignments.some((item) => item.assignment_type === "sales" && item.work_status === "submitted") && activities.some((activity) => activity.event_type === "employee_update_submitted" && assignments.some((item) => Number(item.id) === Number(activity.metadata?.assignmentId))) ? 1 : 0) + Number(row.schedule_review_count || 0),
+  needsReviewCount: assignments.filter((item) => !item.ended_at && item.work_status === "submitted").length + (Number(row.needs_creator_review) === 1 && row.review_kind === "manager_update" && !assignments.some((item) => item.assignment_type === "sales" && !item.ended_at && item.work_status === "submitted") && activities.some((activity) => activity.event_type === "employee_update_submitted" && assignments.some((item) => item.assignment_type === "sales" && !item.ended_at && Number(item.id) === Number(activity.metadata?.assignmentId))) ? 1 : 0) + Number(row.schedule_review_count || 0),
   cancelledAt: row.cancelled_at, completedAt: row.completed_at, completedBy: row.completer_name || null,
-  ageDays: Math.max(0, Math.floor((Date.parse(`${row.status === "Completed" && row.completed_at ? kolkataDate(row.completed_at) : policy.todayInKolkata()}T00:00:00Z`) - Date.parse(`${row.lead_date}T00:00:00Z`)) / 86400000)),
+  ageDays: leadAgeDays(row),
   executionProgress: (() => {
     const active = assignments.filter((item) => item.assignment_type === "execution" && item.work_status !== "ended");
     const approved = active.filter((item) => item.work_status === "approved").length;
@@ -290,24 +314,52 @@ const mapLead = (row, assignments, activities, assignmentEvents = []) => ({
   activities: activities.map((item) => presentActivity(item, "lead-")),
 });
 
-const kolkataDate = (value) => new Intl.DateTimeFormat("en-CA", {
+const dateOrdinal = (value) => {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return Math.floor(date.getTime() / 86400000);
+};
+
+const kolkataDate = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?$/.test(value)) {
+    const date = value.slice(0, 10);
+    return dateOrdinal(date) === null ? null : date;
+  }
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
-}).format(new Date(`${String(value).replace(" ", "T")}Z`));
+  }).format(parsed);
+};
+
+const leadAgeDays = (row) => {
+  const start = dateOrdinal(kolkataDate(row.created_at)) ?? dateOrdinal(row.lead_date);
+  const endDate = row.status === "Completed" && row.completed_at ? kolkataDate(row.completed_at) : policy.todayInKolkata();
+  const end = dateOrdinal(endDate);
+  return start === null || end === null ? null : Math.max(0, end - start);
+};
 
 const leadDetailSql = `SELECT l.*, initial_department.name AS initial_department_name,
   current_department.name AS current_department_name, creator.full_name AS creator_name,
   assignee.full_name AS assignee_name, completer.full_name AS completer_name,
+  source_member.full_name AS source_team_member_name,
   (SELECT last_user.full_name FROM lead_assignments last_assignment
    INNER JOIN users last_user ON last_user.id = last_assignment.user_id
    WHERE last_assignment.lead_id = l.id ORDER BY last_assignment.id DESC LIMIT 1) AS last_assignee_name,
-  (SELECT COUNT(*) FROM lead_sales_followup_events schedule_event WHERE schedule_event.lead_id = l.id AND schedule_event.manager_acknowledged_at IS NULL AND schedule_event.review_close_reason IS NULL AND l.status <> 'Completed' AND schedule_event.event_type IN ('created','changed','outcome')) AS schedule_review_count,
+  (SELECT COUNT(*) FROM lead_sales_followup_events schedule_event WHERE schedule_event.lead_id = l.id AND ${scheduleReviewEventPredicate("schedule_event", "l")}) AS schedule_review_count,
   ${SORT_COLUMNS.nextFollowUp} AS effective_next_follow_up_date
   FROM leads l
-  INNER JOIN departments initial_department ON initial_department.id = l.department_id
+  LEFT JOIN departments initial_department ON initial_department.id = l.department_id
   LEFT JOIN departments current_department ON current_department.id = l.current_department_id
-  INNER JOIN users creator ON creator.id = l.created_by_user_id
+  LEFT JOIN users creator ON creator.id = l.created_by_user_id
   LEFT JOIN users assignee ON assignee.id = l.assigned_to_user_id
-  LEFT JOIN users completer ON completer.id = l.completed_by_user_id`;
+  LEFT JOIN users completer ON completer.id = l.completed_by_user_id
+  LEFT JOIN users source_member ON source_member.id = l.source_team_member_user_id`;
 
 const loadLeadDetail = async (connection, leadId) => {
   const [rows] = await connection.query(`${leadDetailSql} WHERE l.id = ? LIMIT 1`, [leadId]);
@@ -393,14 +445,147 @@ const employeeLeadView = (lead, userId, { excludeApprovedExecution = false } = {
   const ownApproved = ownExecution.filter((item) => item.workStatus === "approved").length;
   return {
     id: lead.id, customerName: lead.customerName, phone: lead.phone, alternatePhone: lead.alternatePhone, address: lead.address, source: lead.source,
+    sourceDetail: lead.sourceDetail, sourceTeamMemberId: lead.sourceTeamMemberId, sourceTeamMemberName: lead.sourceTeamMemberName,
+    referredBy: lead.referredBy, referrerPhone: lead.referrerPhone, createdBy: lead.createdBy, initialDepartment: lead.initialDepartment,
     channelPartner: lead.channelPartner, suryamitra: lead.suryamitra, leadType: lead.leadType, department: lead.department,
-    leadDate: lead.leadDate, status: lead.status, initialRemark: lead.initialRemark, latestRemark: current.map((item) => item.latestUpdate).find(Boolean) || "",
+    leadDate: lead.leadDate, createdAt: lead.createdAt, ageDays: lead.ageDays, status: lead.status, initialRemark: lead.initialRemark,
+    latestRemark: current.map((item) => latestAssignmentRemark(item, ownActivities)).find(Boolean) || "",
     nextFollowUp: lead.nextFollowUp, assignedToName: current.map((item) => item.employeeName).join(", ") || null, assignedDepartment: [...new Set(current.map((item) => item.department))].join(", ") || null,
     needsCreatorReview: lead.needsCreatorReview && current.some((item) => item.type === "sales" && item.workStatus === "submitted"), reviewKind: lead.reviewKind, workReviewPending: current.some((item) => item.workStatus === "submitted"),
     needsAssignmentReviewCount: current.filter((item) => item.workStatus === "submitted").length,
     currentAssignmentId: current[0]?.id || null, assignments: current, activities: ownActivities,
     schedules: (lead.schedules || []).filter((item) => currentIds.has(item.assignmentId)),
     executionProgress: { total: ownExecution.length, approved: ownApproved, unresolved: ownExecution.length - ownApproved, label: `${ownApproved} of ${ownExecution.length} approved` },
+  };
+};
+
+const EMPLOYEE_REMARK_EVENT_TYPES = new Set([
+  "submitted", "employee_update_submitted", "execution_submitted", "rework_requested",
+  "manager_update_returned", "execution_assignment_rework_requested", "execution_review_returned",
+  "approved", "manager_update_acknowledged", "execution_assignment_approved", "execution_review_acknowledged",
+  "ended", "execution_assignment_ended",
+]);
+const EMPLOYEE_SORT_FIELDS = new Set([
+  "customerName", "address", "leadType", "createdBy", "assignedTo", "myAssignment",
+  "latestRemark", "referral", "dueDate", "ageDays",
+]);
+const EMPLOYEE_WORK_LABELS = {
+  assigned: "In progress",
+  submitted: "Awaiting review",
+  rework_requested: "Changes requested",
+  approved: "Approved",
+  ended: "Ended",
+};
+
+const latestAssignmentRemark = (assignment, activities = []) => {
+  const toTimestamp = (value) => {
+    if (!value) return 0;
+    const date = value instanceof Date ? value : new Date(String(value).replace(" ", "T"));
+    return Number.isFinite(date.getTime()) ? date.getTime() : 0;
+  };
+  const candidates = [
+    { text: assignment.instruction, at: assignment.startedAt },
+    { text: assignment.latestUpdate, at: assignment.submittedAt },
+    { text: assignment.reviewInstruction, at: assignment.reviewedAt },
+    { text: assignment.endedReason, at: assignment.endedAt },
+    ...(assignment.events || []).filter((event) => EMPLOYEE_REMARK_EVENT_TYPES.has(event.type)).map((event) => ({ text: event.text, at: event.createdAt })),
+    ...activities.filter((event) =>
+      Number(event.metadata?.assignmentId) === Number(assignment.id) &&
+      EMPLOYEE_REMARK_EVENT_TYPES.has(event.type)
+    ).map((event) => ({ text: event.text, at: event.createdAt })),
+  ];
+  return candidates
+    .filter((item) => typeof item.text === "string" && item.text.trim())
+    .sort((left, right) => toTimestamp(left.at) - toTimestamp(right.at))
+    .at(-1)?.text || "";
+};
+
+const employeeAssignmentDurationDays = (startedAt, endedAt) => calendarDays(startedAt, endedAt || new Date());
+
+const employeeLeadListRow = (lead, assignment, historical = false) => ({
+  leadId: Number(lead.id),
+  assignmentId: Number(assignment.id),
+  historical,
+  leadReference: `Lead #${lead.id}`,
+  customerName: lead.customerName,
+  phone: lead.phone || "",
+  alternatePhone: lead.alternatePhone || "",
+  address: lead.address || "",
+  source: lead.source || null,
+  sourceDetail: lead.sourceDetail || "",
+  sourceTeamMemberId: lead.sourceTeamMemberId || null,
+  sourceTeamMemberName: lead.sourceTeamMemberName || "",
+  leadType: lead.leadType || "Not specified",
+  createdBy: lead.createdBy || "",
+  assignedTo: assignment.employeeName || "",
+  myAssignment: historical
+    ? assignment.outcome || EMPLOYEE_WORK_LABELS[assignment.workStatus] || assignment.workStatus
+    : EMPLOYEE_WORK_LABELS[assignment.workStatus] || assignment.workStatus,
+  workStatus: assignment.workStatus,
+  latestRemark: historical ? lead.latestRemark || "" : latestAssignmentRemark(assignment, lead.activities),
+  referredBy: lead.referredBy || "",
+  referrerPhone: lead.referrerPhone || "",
+  channelPartner: lead.channelPartner || "",
+  suryamitra: lead.suryamitra || "",
+  referral: [lead.referredBy, lead.referrerPhone, lead.channelPartner, lead.suryamitra].filter(Boolean).join(" "),
+  dueDate: null,
+  ageDays: lead.ageDays ?? null,
+  leadDate: lead.leadDate || null,
+  createdAt: lead.createdAt || null,
+  completedAt: lead.completedAt || null,
+  completed: lead.status === "Completed",
+  assignmentDurationDays: employeeAssignmentDurationDays(assignment.startedAt, assignment.endedAt),
+  assignmentType: assignment.type,
+  startedAt: assignment.startedAt || null,
+  endedAt: assignment.endedAt || null,
+  instruction: assignment.instruction || "",
+});
+
+const employeeListOptions = (options = {}) => {
+  const page = Number(options.page ?? 1);
+  const pageSize = Number(options.pageSize ?? 10);
+  const sortBy = options.sortBy || "customerName";
+  const sortDirection = options.sortDirection || "asc";
+  const search = typeof options.search === "string" ? options.search.trim() : "";
+  if (!Number.isSafeInteger(page) || page < 1 || ![10, 25, 50].includes(pageSize)) {
+    throw new policy.LeadError("Invalid pagination values.");
+  }
+  if (!EMPLOYEE_SORT_FIELDS.has(sortBy) || !["asc", "desc"].includes(sortDirection)) {
+    throw new policy.LeadError("Sort options are invalid.");
+  }
+  if (search.length > 255) throw new policy.LeadError("Search must be 255 characters or fewer.");
+  const limit = options.limit === undefined ? null : Number(options.limit);
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1)) throw new policy.LeadError("Export limit is invalid.");
+  return { page, pageSize, sortBy, sortDirection, search: search.toLocaleLowerCase(), exportOnly: options.exportOnly === true, limit };
+};
+
+const pageEmployeeRows = (rows, options) => {
+  const matching = options.search
+    ? rows.filter((row) => [
+      row.customerName, row.phone, row.alternatePhone, row.leadReference, row.address, row.leadType,
+      row.createdBy, row.assignedTo, row.myAssignment, row.latestRemark, row.referredBy,
+      row.referrerPhone, row.channelPartner, row.suryamitra, row.instruction,
+    ].some((value) => String(value || "").toLocaleLowerCase().includes(options.search)))
+    : rows;
+  const factor = options.sortDirection === "asc" ? 1 : -1;
+  const sorted = matching.sort((left, right) => {
+    const leftValue = left[options.sortBy];
+    const rightValue = right[options.sortBy];
+    let order = 0;
+    if (leftValue == null && rightValue != null) order = 1;
+    else if (leftValue != null && rightValue == null) order = -1;
+    else if (typeof leftValue === "number" && typeof rightValue === "number") order = leftValue - rightValue;
+    else order = String(leftValue ?? "").localeCompare(String(rightValue ?? ""), undefined, { numeric: true, sensitivity: "base" });
+    return (order * factor) || (left.leadId - right.leadId) || (left.assignmentId - right.assignmentId);
+  });
+  if (options.exportOnly) return options.limit === null ? sorted : sorted.slice(0, options.limit);
+  const offset = (options.page - 1) * options.pageSize;
+  return {
+    rows: sorted.slice(offset, offset + options.pageSize),
+    total: sorted.length,
+    count: rows.length,
+    page: options.page,
+    pageSize: options.pageSize,
   };
 };
 
@@ -411,13 +596,19 @@ const loadEmployeeAssignmentHistory = async (connection, userId, assignmentId = 
   if (leadId !== null) { filters.push("a.lead_id = ?"); params.push(leadId); }
   if (limit !== null) params.push(limit);
   const [rows] = await connection.query(
-    `SELECT a.*, l.customer_name, l.lead_type, l.lead_date, l.status AS lead_status, l.work_review_submitted_at,
+    `SELECT a.*, l.customer_name, l.customer_phone, l.customer_alternate_phone, l.address, l.source, l.source_detail,
+             l.source_team_member_user_id, source_member.full_name AS source_team_member_name,
+             l.referred_by, l.referrer_phone, l.channel_partner, l.suryamitra, l.lead_type, l.lead_date,
+             l.status AS lead_status, l.created_at AS lead_created_at, l.completed_at AS lead_completed_at,
+             l.created_by_user_id, l.work_review_submitted_at, creator.full_name AS creator_name,
              d.name AS department_name, u.full_name AS employee_name, assigner.full_name AS assigned_by_name
      FROM lead_assignments a
      INNER JOIN leads l ON l.id = a.lead_id
      INNER JOIN departments d ON d.id = a.department_id
      INNER JOIN users u ON u.id = a.user_id
-      INNER JOIN users assigner ON assigner.id = a.assigned_by_user_id
+     INNER JOIN users assigner ON assigner.id = a.assigned_by_user_id
+     LEFT JOIN users creator ON creator.id = l.created_by_user_id
+     LEFT JOIN users source_member ON source_member.id = l.source_team_member_user_id
      WHERE ${filters.join(" AND ")} ORDER BY a.ended_at DESC, a.id DESC${limit === null ? "" : " LIMIT ?"}`, params
   );
   if (!rows.length) return [];
@@ -459,21 +650,42 @@ const loadEmployeeAssignmentHistory = async (connection, userId, assignmentId = 
     const submittedEvent = [...allEvents].reverse().find((event) => ["submitted", "employee_update_submitted", "execution_submitted"].includes(event.type));
     const submittedAt = row.submitted_at && (submittedEvent || row.work_review_submitted_at) ? row.submitted_at : submittedEvent?.createdAt || row.work_review_submitted_at || null;
     const timing = assignmentRounds({ startedAt: row.started_at, submittedAt, latestUpdate: row.latest_update, workStatus: row.work_status, events: allEvents, now: new Date() });
+    const assignment = {
+      id: Number(row.id), userId: Number(row.user_id), employeeName: row.employee_name, type: row.assignment_type,
+      department: row.department_name, instruction: row.instruction, startedAt: row.started_at,
+      assignedById: Number(row.assigned_by_user_id), assignedByName: row.assigned_by_name || null,
+      endedAt: row.ended_at, endedReason: row.ended_reason, workStatus: row.work_status,
+      latestUpdate: row.latest_update, submittedAt, reviewedAt: row.reviewed_at,
+      reviewInstruction: row.review_instruction, outcome: assignmentOutcome,
+      assignmentElapsedDays: timing.assignmentElapsedDays, reviewWaitingDays: timing.reviewWaitingDays,
+      reviewOutcome: timing.reviewOutcome, rounds: timing.rounds,
+      schedules: schedules.filter((item) => item.assignmentId === Number(row.id)),
+    };
+    const latestRemark = latestAssignmentRemark(assignment, allEvents);
     return {
       leadId: Number(row.lead_id),
       leadReference: `Lead #${row.lead_id}`,
       customerName: row.customer_name,
+      phone: row.customer_phone || "",
+      alternatePhone: row.customer_alternate_phone || "",
+      address: row.address || "",
+      source: row.source || null,
+      sourceDetail: row.source_detail || null,
+      sourceTeamMemberId: row.source_team_member_user_id == null ? null : Number(row.source_team_member_user_id),
+      sourceTeamMemberName: row.source_team_member_name || null,
+      referredBy: row.referred_by || "",
+      referrerPhone: row.referrer_phone || "",
+      channelPartner: row.channel_partner || "",
+      suryamitra: row.suryamitra || "",
+      createdBy: row.creator_name || "",
+      createdAt: row.lead_created_at || null,
+      completedAt: row.lead_completed_at || null,
+      ageDays: leadAgeDays({ created_at: row.lead_created_at, lead_date: row.lead_date, completed_at: row.lead_completed_at, status: row.lead_status }),
+      latestRemark,
       leadType: row.lead_type || "Not specified",
       leadDate: row.lead_date,
       overallLeadStatus: row.lead_status,
-      assignment: {
-        id: Number(row.id), userId: Number(row.user_id), type: row.assignment_type,
-        department: row.department_name, instruction: row.instruction, startedAt: row.started_at, assignedById: Number(row.assigned_by_user_id), assignedByName: row.assigned_by_name || null,
-        endedAt: row.ended_at, endedReason: row.ended_reason, workStatus: row.work_status,
-        outcome: assignmentOutcome, submittedAt, assignmentElapsedDays: timing.assignmentElapsedDays,
-        reviewWaitingDays: timing.reviewWaitingDays, reviewOutcome: timing.reviewOutcome, rounds: timing.rounds,
-        schedules: schedules.filter((item) => item.assignmentId === Number(row.id)),
-      },
+      assignment,
       submittedRemarks: uniqueRemarks,
       managerFeedback,
       events: allEvents,
@@ -483,56 +695,37 @@ const loadEmployeeAssignmentHistory = async (connection, userId, assignmentId = 
 
 const listMyAssignmentHistory = async (user, options = {}) => {
   policy.ensureEmployee(user);
+  const listOptions = employeeListOptions(options);
   const leadType = options.leadType || "all";
   if (!["all", ...policy.LEAD_TYPES].includes(leadType)) throw new policy.LeadError("Lead type filter is invalid.");
   return withTransaction(async (connection) => {
     const rows = await loadEmployeeAssignmentHistory(connection, user.id);
-    return leadType === "all" ? rows : rows.filter((row) => row.leadType === leadType);
+    const typedRows = leadType === "all" ? rows : rows.filter((row) => row.leadType === leadType);
+    const listRows = typedRows.map((item) => employeeLeadListRow({
+      id: item.leadId,
+      customerName: item.customerName,
+      phone: item.phone,
+      alternatePhone: item.alternatePhone,
+      address: item.address,
+      leadType: item.leadType,
+      createdBy: item.createdBy,
+      referredBy: item.referredBy,
+      referrerPhone: item.referrerPhone,
+      channelPartner: item.channelPartner,
+      suryamitra: item.suryamitra,
+      ageDays: item.ageDays,
+      leadDate: item.leadDate,
+      createdAt: item.createdAt,
+      completedAt: item.completedAt,
+      status: item.overallLeadStatus,
+      latestRemark: item.latestRemark,
+    }, item.assignment, true));
+    return pageEmployeeRows(listRows, listOptions);
   });
 };
 
-const listMyAssignmentHistoryForExport = async (user, { search = "", leadType = "all", limit = 20001 } = {}) => {
-  policy.ensureEmployee(user);
-  if (typeof search !== "string" || search.length > 255) throw new policy.LeadError("Search must be 255 characters or fewer.");
-  if (!["all", ...policy.LEAD_TYPES].includes(leadType)) throw new policy.LeadError("Lead type filter is invalid.");
-  const escaped = search.trim().replace(/[!%_]/g, (character) => `!${character}`);
-  const matchesAssignment = `(
-    CAST(JSON_UNQUOTE(JSON_EXTRACT(activity.metadata, '$.assignmentId')) AS UNSIGNED) = a.id
-    OR CAST(JSON_UNQUOTE(JSON_EXTRACT(activity.metadata, '$.endedAssignmentId')) AS UNSIGNED) = a.id
-    OR JSON_CONTAINS(JSON_EXTRACT(activity.metadata, '$.endedAssignmentIds'), JSON_ARRAY(a.id))
-  )`;
-  const [rows] = await db.promise().query(
-    `SELECT * FROM (
-       SELECT a.id AS assignment_id, a.lead_id, l.customer_name, l.lead_type, l.status AS lead_status,
-              d.name AS department_name, a.instruction, a.started_at, a.ended_at,
-              CASE
-                WHEN EXISTS (SELECT 1 FROM lead_assignment_events e WHERE e.assignment_id = a.id AND e.event_type IN ('reassigned', 'execution_reassigned'))
-                  OR EXISTS (SELECT 1 FROM lead_activities activity WHERE activity.lead_id = a.lead_id AND ${matchesAssignment} AND activity.type IN ('reassigned', 'execution_reassigned'))
-                  THEN 'Reassigned (not completed)'
-                WHEN a.work_status = 'approved' THEN 'Approved'
-                ELSE COALESCE((
-                  SELECT CONCAT('Ended when lead moved to ', JSON_UNQUOTE(JSON_EXTRACT(activity.metadata, '$.to')))
-                  FROM lead_activities activity WHERE activity.lead_id = a.lead_id AND ${matchesAssignment}
-                    AND activity.type IN ('manager_status_changed', 'manager_finalized')
-                    AND JSON_UNQUOTE(JSON_EXTRACT(activity.metadata, '$.to')) IN ('On Hold', 'Cancelled', 'Final')
-                  ORDER BY activity.created_at ASC, activity.id ASC LIMIT 1
-                ), 'Ended')
-              END AS assignment_outcome
-       FROM lead_assignments a
-       INNER JOIN leads l ON l.id = a.lead_id
-       INNER JOIN departments d ON d.id = a.department_id
-        WHERE a.user_id = ? AND (? = 'all' OR l.lead_type = ?) AND (a.ended_at IS NOT NULL OR (a.assignment_type = 'execution' AND a.work_status = 'approved'))
-     ) history_rows
-     WHERE (? = '' OR LOWER(CONCAT_WS(' ', customer_name, CONCAT('Lead #', lead_id), COALESCE(instruction, ''), assignment_outcome)) LIKE LOWER(?) ESCAPE '!')
-     ORDER BY ended_at DESC, assignment_id DESC LIMIT ?`,
-    [user.id, leadType, leadType, escaped, `%${escaped}%`, limit]
-  );
-  return rows.map((row) => ({
-    customerName: row.customer_name, leadType: row.lead_type || "Not specified", leadReference: `Lead #${row.lead_id}`, overallLeadStatus: row.lead_status,
-    department: row.department_name, instruction: row.instruction, startedAt: row.started_at, endedAt: row.ended_at,
-    outcome: row.assignment_outcome,
-  }));
-};
+const listMyAssignmentHistoryForExport = async (user, options = {}) =>
+  listMyAssignmentHistory(user, { ...options, exportOnly: true });
 
 const getMyAssignmentHistory = async (leadIdValue, assignmentIdValue, user) => {
   policy.ensureEmployee(user);
@@ -555,23 +748,31 @@ const allowBodyFields = (body, fields) => {
 const createLead = async (input, user, requestKey) => {
   requireManager(user);
   const data = policy.validateCreateLead(input);
+  const firstContact = data.firstContact ? validateNewContact(data.firstContact) : null;
   return withTransaction(async (connection) => {
     const [dupes] = await connection.query("SELECT id FROM leads WHERE created_by_user_id = ? AND create_request_key = ? LIMIT 1 FOR UPDATE", [user.id, requestKey]);
     if (dupes.length) throw new policy.LeadError("This create request was already processed.", 409, "DUPLICATE_REQUEST");
     const sales = await salesDepartment(connection, true);
+    if (data.sourceTeamMemberId !== null) {
+      const [sourceMembers] = await connection.query(
+        "SELECT u.id FROM users u WHERE u.id = ? AND u.role IN ('employee', 'manager') AND u.status = 'approved' AND u.is_active = 1 AND (u.role = 'manager' OR EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id)) LIMIT 1 FOR UPDATE",
+        [data.sourceTeamMemberId]
+      );
+      if (!sourceMembers.length) throw new policy.LeadError("Choose an active employee or manager as the team-member source.", 422, "INVALID_SOURCE_MEMBER", "sourceTeamMemberId");
+    }
     let employee = null;
     if (data.assignedToId !== null) employee = await getActiveSalesEmployee(connection, data.assignedToId, true);
     const status = employee ? "Follow-up" : "Pending";
     const [result] = await connection.query(
       `INSERT INTO leads
-        (customer_name, customer_phone, customer_alternate_phone, address, source, referred_by, referrer_phone,
+        (customer_name, customer_phone, customer_alternate_phone, address, source, source_detail, source_team_member_user_id, source_schema_version, referred_by, referrer_phone,
          channel_partner, suryamitra, lead_type, department_id, current_department_id, lead_date,
          initial_remark, latest_remark, next_follow_up_date, status, created_by_user_id,
          assigned_to_user_id, assigned_department_id, create_request_key)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [data.customerName, data.phone, data.alternatePhone || null, data.address, data.source, data.referredBy || null, data.referrerPhone || null,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [data.customerName, data.phone, data.alternatePhone || null, data.address, data.source, data.sourceDetail, data.sourceTeamMemberId, 2, data.referredBy || null, data.referrerPhone || null,
         data.channelPartner || null, data.suryamitra || null, data.leadType, sales.id, employee ? sales.id : null, data.leadDate,
-        data.initialRemark, data.initialRemark, data.nextFollowUp, status, user.id,
+        data.initialRemark, data.initialRemark, null, status, user.id,
         employee?.id || null, employee ? sales.id : null, requestKey]
     );
     const leadId = result.insertId;
@@ -581,7 +782,11 @@ const createLead = async (input, user, requestKey) => {
        VALUES (?, ?, 'created', ?, ?, ?)`,
       [leadId, user.id, "Lead created in Sales.", JSON.stringify({ initialRemark: data.initialRemark, status, channelPartner: data.channelPartner || null, suryamitra: data.suryamitra || null }), requestKey]
     );
-    if (employee) await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, type: "lead_assigned", title: "Lead assigned", message: "A Sales lead is ready for follow-up." });
+    if (employee) await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, type: "lead_assigned", title: "Lead assigned", message: `Lead is ${leadStatusLabel("Follow-up")} and ready for you.` });
+    if (firstContact) {
+      const lead = { id: leadId, customer_name: data.customerName, created_by_user_id: user.id };
+      await createContact(connection, { lead, assignment: assignmentId ? { id: assignmentId, user_id: employee.id } : null, contact: firstContact, user, requestKey: requestKey + "_first_contact" });
+    }
     return loadLeadDetail(connection, leadId);
   });
 };
@@ -606,6 +811,20 @@ const getLeadAssignees = async () => {
      ORDER BY u.full_name ASC`
   );
   return rows;
+};
+
+const getLeadSourceMembers = async () => {
+  const [rows] = await db.promise().query(
+    `SELECT u.id, u.full_name AS fullName, u.email, u.role,
+            COALESCE(d.name, '') AS department
+     FROM users u
+     LEFT JOIN employees e ON e.user_id = u.id
+     LEFT JOIN departments d ON d.id = e.department_id
+     WHERE u.role IN ('employee', 'manager') AND u.status = 'approved' AND u.is_active = 1
+       AND (u.role = 'manager' OR e.user_id IS NOT NULL)
+     ORDER BY u.full_name ASC, u.role ASC, d.name ASC, u.email ASC, u.id ASC`
+  );
+  return rows.map((row) => ({ id: Number(row.id), fullName: row.fullName, email: row.email || '', role: row.role, department: row.department || '' }));
 };
 
 const getLeadAssigneeName = async (userId) => {
@@ -648,20 +867,18 @@ const listLeads = async (query, userId, options = {}) => {
   if (needsMyReview) { conditions.push("l.created_by_user_id = ? AND l.needs_creator_review = 1"); params.push(userId); }
   if (query.needsReviewOnly !== undefined && !["true", "false", true, false].includes(query.needsReviewOnly)) throw new policy.LeadError("Needs review must be true or false.");
   const needsReviewOnly = query.needsReviewOnly === "true" || query.needsReviewOnly === true;
-  const reviewCondition = `(EXISTS (SELECT 1 FROM lead_assignments pending_assignment WHERE pending_assignment.lead_id = l.id AND pending_assignment.work_status = 'submitted') OR (l.needs_creator_review = 1 AND l.review_kind = 'manager_update' AND EXISTS (SELECT 1 FROM lead_activities pending_update WHERE pending_update.lead_id = l.id AND pending_update.event_type = 'employee_update_submitted' AND EXISTS (SELECT 1 FROM lead_assignments sales_assignment WHERE sales_assignment.lead_id = l.id AND sales_assignment.assignment_type = 'sales' AND sales_assignment.ended_at IS NULL AND CAST(JSON_UNQUOTE(JSON_EXTRACT(pending_update.metadata, '$.assignmentId')) AS UNSIGNED) = sales_assignment.id))) OR EXISTS (SELECT 1 FROM lead_sales_followup_events pending_schedule WHERE pending_schedule.lead_id = l.id AND l.status <> 'Completed' AND pending_schedule.manager_acknowledged_at IS NULL AND pending_schedule.review_close_reason IS NULL AND pending_schedule.event_type IN ('created','changed','outcome')))`;
+  const reviewCondition = `(EXISTS (SELECT 1 FROM lead_assignments pending_assignment WHERE pending_assignment.lead_id = l.id AND pending_assignment.ended_at IS NULL AND pending_assignment.work_status = 'submitted') OR (l.needs_creator_review = 1 AND l.review_kind = 'manager_update' AND EXISTS (SELECT 1 FROM lead_activities pending_update WHERE pending_update.lead_id = l.id AND pending_update.event_type = 'employee_update_submitted' AND EXISTS (SELECT 1 FROM lead_assignments sales_assignment WHERE sales_assignment.lead_id = l.id AND sales_assignment.assignment_type = 'sales' AND sales_assignment.ended_at IS NULL AND CAST(JSON_UNQUOTE(JSON_EXTRACT(pending_update.metadata, '$.assignmentId')) AS UNSIGNED) = sales_assignment.id))) OR EXISTS (SELECT 1 FROM lead_sales_followup_events pending_schedule WHERE pending_schedule.lead_id = l.id AND ${scheduleReviewEventPredicate("pending_schedule", "l")}))`;
   if (needsReviewOnly) conditions.push(reviewCondition);
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const reviewWhere = conditions.filter((condition) => condition !== reviewCondition);
   const exportOnly = options.exportOnly === true;
-  const exportSelect = `SELECT l.customer_name, l.customer_phone, l.customer_alternate_phone, l.lead_type, l.status, l.latest_remark, l.lead_date,
-      ${SORT_COLUMNS.nextFollowUp} AS next_follow_up_date, l.completed_at, l.needs_creator_review, creator.full_name AS creator_name,
-      CASE WHEN l.needs_creator_review = 1 OR NOT EXISTS (
-        SELECT 1 FROM lead_assignments current_assignment WHERE current_assignment.lead_id = l.id AND current_assignment.ended_at IS NULL
-      ) THEN creator.full_name ELSE COALESCE((
-        SELECT GROUP_CONCAT(active_user.full_name ORDER BY active_user.full_name SEPARATOR ', ')
-        FROM lead_assignments active_assignment INNER JOIN users active_user ON active_user.id = active_assignment.user_id
-        WHERE active_assignment.lead_id = l.id AND active_assignment.ended_at IS NULL
-      ), creator.full_name) END AS next_action_owner_name
+  const exportSelect = `SELECT l.customer_name, l.customer_phone, l.customer_alternate_phone, l.address, l.source, l.source_detail,
+      l.source_team_member_user_id, (SELECT source_member.full_name FROM users source_member WHERE source_member.id = l.source_team_member_user_id) AS source_team_member_name,
+      l.referred_by, l.referrer_phone, l.channel_partner, l.suryamitra, l.lead_type, l.status, l.latest_remark, l.lead_date, l.created_at,
+      ${SORT_COLUMNS.nextFollowUp} AS effective_next_follow_up_date, l.completed_at, l.needs_creator_review, creator.full_name AS creator_name,
+      (SELECT GROUP_CONCAT(active_user.full_name ORDER BY active_user.full_name SEPARATOR ', ')
+       FROM lead_assignments active_assignment INNER JOIN users active_user ON active_user.id = active_assignment.user_id
+       WHERE active_assignment.lead_id = l.id AND active_assignment.ended_at IS NULL) AS assigned_to_name
       FROM leads l INNER JOIN users creator ON creator.id = l.created_by_user_id`;
   const statusConditions = conditions.filter((condition) => condition !== "l.status = ?");
   const statusParams = params.slice(view === "All" ? 0 : 1);
@@ -669,8 +886,8 @@ const listLeads = async (query, userId, options = {}) => {
     db.promise().query(`SELECT COUNT(*) AS total FROM leads l ${where}`, params),
     db.promise().query(`SELECT l.status, COUNT(*) AS total FROM leads l ${statusConditions.length ? `WHERE ${statusConditions.join(" AND ")}` : ""} GROUP BY l.status`, statusParams),
     db.promise().query(`SELECT COALESCE(SUM(
-       (SELECT COUNT(*) FROM lead_assignments pending_assignment WHERE pending_assignment.lead_id = l.id AND pending_assignment.work_status = 'submitted') +
-       (SELECT COUNT(*) FROM lead_sales_followup_events pending_schedule WHERE pending_schedule.lead_id = l.id AND l.status <> 'Completed' AND pending_schedule.manager_acknowledged_at IS NULL AND pending_schedule.review_close_reason IS NULL AND pending_schedule.event_type IN ('created','changed','outcome'))
+       (SELECT COUNT(*) FROM lead_assignments pending_assignment WHERE pending_assignment.lead_id = l.id AND pending_assignment.ended_at IS NULL AND pending_assignment.work_status = 'submitted') +
+       (SELECT COUNT(*) FROM lead_sales_followup_events pending_schedule WHERE pending_schedule.lead_id = l.id AND ${scheduleReviewEventPredicate("pending_schedule", "l")})
      ), 0) AS total FROM leads l ${reviewWhere.length ? `WHERE ${reviewWhere.join(" AND ")}` : ""}`, params),
     db.promise().query(
       `${exportOnly ? exportSelect : leadDetailSql} ${where}
@@ -680,10 +897,9 @@ const listLeads = async (query, userId, options = {}) => {
   ]);
   const counts = Object.fromEntries(["All", ...policy.LEAD_STATUSES].map((status) => [status, status === "All" ? statusRows.reduce((sum, item) => sum + Number(item.total), 0) : Number(statusRows.find((item) => item.status === status)?.total || 0)]));
   const leads = exportOnly ? leadRows.map((row) => ({
-    customerName: row.customer_name, phone: row.customer_phone, alternatePhone: row.customer_alternate_phone || "", leadType: row.lead_type || "Not specified", status: row.status,
-    latestRemark: row.latest_remark, leadDate: row.lead_date, nextFollowUp: row.next_follow_up_date,
-    nextActionOwnerName: row.next_action_owner_name,
-    ageDays: Math.max(0, Math.floor((Date.parse(`${row.status === "Completed" && row.completed_at ? kolkataDate(row.completed_at) : policy.todayInKolkata()}T00:00:00Z`) - Date.parse(`${row.lead_date}T00:00:00Z`)) / 86400000)),
+    customerName: row.customer_name, phone: row.customer_phone, alternatePhone: row.customer_alternate_phone || "", address: row.address || "", source: row.source || null, sourceDetail: row.source_detail || null, sourceTeamMemberId: row.source_team_member_user_id == null ? null : Number(row.source_team_member_user_id), sourceTeamMemberName: row.source_team_member_name || null, referredBy: row.referred_by || "", referrerPhone: row.referrer_phone || "", channelPartner: row.channel_partner || "", suryamitra: row.suryamitra || "", createdBy: row.creator_name || "", assignedToName: row.assigned_to_name || "", leadType: row.lead_type || "Not specified", status: row.status,
+    latestRemark: row.latest_remark, leadDate: row.lead_date, nextFollowUp: row.effective_next_follow_up_date,
+    ageDays: leadAgeDays(row),
   })) : await loadLeadDetails(db.promise(), leadRows);
   return { leads, total: Number(countRows[0]?.total || 0), page, pageSize, counts, reviewCount: Number(reviewCountRows[0]?.total || 0) };
 };
@@ -736,52 +952,113 @@ const listLeadExecutionAssignments = async (leadIdValue, user, limit = 20001) =>
 
 const listMyLeads = async (user, options = {}) => {
   policy.ensureEmployee(user);
-  const search = typeof options.search === "string" ? options.search.trim() : "";
-  if (search.length > 255) throw new policy.LeadError("Search must be 255 characters or fewer.");
+  const listOptions = employeeListOptions(options);
   const leadType = options.leadType || "all";
   if (!["all", ...policy.LEAD_TYPES].includes(leadType)) throw new policy.LeadError("Lead type filter is invalid.");
   return withTransaction(async (connection) => {
-    const conditions = [`EXISTS (
-         SELECT 1 FROM lead_assignments current_assignment
-           WHERE current_assignment.lead_id = l.id AND current_assignment.user_id = ? AND current_assignment.ended_at IS NULL
-             AND NOT (current_assignment.assignment_type = 'execution' AND current_assignment.work_status = 'approved')
-       )`];
+    const conditions = [
+      "a.user_id = ?",
+      "a.ended_at IS NULL",
+      "NOT (a.assignment_type = 'execution' AND a.work_status = 'approved')",
+    ];
     const params = [user.id];
     if (leadType !== "all") { conditions.push("l.lead_type = ?"); params.push(leadType); }
-    if (search) {
-      const escaped = search.replace(/[!%_]/g, (character) => `!${character}`);
-      conditions.push(`(LOWER(l.customer_name) LIKE LOWER(?) ESCAPE '!' OR CAST(l.id AS CHAR) LIKE ? ESCAPE '!' OR LOWER(l.status) LIKE LOWER(?) ESCAPE '!' OR EXISTS (
-         SELECT 1 FROM lead_assignments matching_assignment WHERE matching_assignment.lead_id = l.id AND matching_assignment.user_id = ? AND matching_assignment.ended_at IS NULL AND NOT (matching_assignment.assignment_type = 'execution' AND matching_assignment.work_status = 'approved') AND LOWER(COALESCE(matching_assignment.instruction, '')) LIKE LOWER(?) ESCAPE '!'
-      ))`);
-      params.push(`%${escaped}%`, `%${escaped}%`, `%${escaped}%`, user.id, `%${escaped}%`);
-    }
-    const limitClause = options.limit === undefined ? "" : " LIMIT ?";
-    if (options.limit !== undefined) params.push(options.limit);
-    const exportOnly = options.exportOnly === true;
-    const exportSelect = `SELECT l.id, l.customer_name, l.lead_type, l.status, l.lead_date, l.needs_creator_review, l.review_kind,
-      COALESCE(assignment_department.name, current_department.name, initial_department.name) AS department,
-      current_assignment.assignment_type, current_assignment.work_status, current_assignment.instruction,
-      assignment_department.name AS assignment_department
-      FROM leads l
-      INNER JOIN departments initial_department ON initial_department.id = l.department_id
-      LEFT JOIN departments current_department ON current_department.id = l.current_department_id
-      LEFT JOIN lead_assignments current_assignment ON current_assignment.id = (
-        SELECT own_assignment.id FROM lead_assignments own_assignment
-         WHERE own_assignment.lead_id = l.id AND own_assignment.user_id = ? AND own_assignment.ended_at IS NULL
-           AND NOT (own_assignment.assignment_type = 'execution' AND own_assignment.work_status = 'approved')
-        ORDER BY own_assignment.id ASC LIMIT 1
-      )
-      LEFT JOIN departments assignment_department ON assignment_department.id = current_assignment.department_id`;
-    const [rows] = await connection.query(
-      `${exportOnly ? exportSelect : "SELECT l.id FROM leads l"} WHERE ${conditions.join(" AND ")}
-       ORDER BY l.updated_at DESC, l.id DESC${limitClause}`, exportOnly ? [user.id, ...params] : params
+    const [assignments] = await connection.query(
+      `SELECT a.id AS assignment_id, a.lead_id, a.user_id, a.assignment_type, a.work_status,
+              a.instruction, a.latest_update, a.submitted_at, a.reviewed_at, a.review_instruction,
+              a.started_at, a.ended_at, a.ended_reason, l.customer_name, l.customer_phone,
+              l.customer_alternate_phone, l.address, l.source, l.source_detail, l.source_team_member_user_id,
+              source_member.full_name AS source_team_member_name, l.referred_by, l.referrer_phone, l.channel_partner, l.suryamitra,
+              l.lead_type, l.lead_date, l.created_at,
+              l.completed_at, l.status, creator.full_name AS creator_name, owner.full_name AS employee_name
+       FROM lead_assignments a
+       INNER JOIN leads l ON l.id = a.lead_id
+       INNER JOIN users owner ON owner.id = a.user_id
+       LEFT JOIN users creator ON creator.id = l.created_by_user_id
+       LEFT JOIN users source_member ON source_member.id = l.source_team_member_user_id
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY l.updated_at DESC, l.id DESC, a.id ASC`, params
     );
-    if (exportOnly) return rows.map((row) => ({ id: String(row.id), customerName: row.customer_name, leadType: row.lead_type || "Not specified", department: row.department,
-      leadDate: row.lead_date, status: row.status, needsCreatorReview: Boolean(Number(row.needs_creator_review)), reviewKind: row.review_kind,
-      assignments: [{ type: row.assignment_type, workStatus: row.work_status, instruction: row.instruction, department: row.assignment_department }] }));
-    const leadRows = await loadLeadDetails(connection, rows.length ? await connection.query(`${leadDetailSql} WHERE l.id IN (${rows.map(() => "?").join(",")})`, rows.map((row) => row.id)).then(([result]) => result) : []);
-    const byId = new Map(leadRows.map((lead) => [Number(lead.id), lead]));
-    return rows.map((row) => employeeLeadView(byId.get(Number(row.id)), user.id, { excludeApprovedExecution: true }));
+    if (!assignments.length) return pageEmployeeRows([], listOptions);
+
+    const assignmentIds = assignments.map((row) => Number(row.assignment_id));
+    const placeholders = assignmentIds.map(() => "?").join(",");
+    const [events] = await connection.query(
+      `SELECT e.*, actor.full_name AS actor_name, actor.avatar_preset_id AS actor_avatar_preset_id
+       FROM lead_assignment_events e LEFT JOIN users actor ON actor.id = e.actor_user_id
+       WHERE e.assignment_id IN (${placeholders}) ORDER BY e.created_at ASC, e.id ASC`, assignmentIds
+    );
+    const leadIds = [...new Set(assignments.map((row) => Number(row.lead_id)))];
+    const leadPlaceholders = leadIds.map(() => "?").join(",");
+    const [activities] = await connection.query(
+      `SELECT h.*, actor.full_name AS actor_name, actor.avatar_preset_id AS actor_avatar_preset_id,
+              a.id AS matched_assignment_id
+       FROM lead_activities h
+       INNER JOIN lead_assignments a ON a.lead_id = h.lead_id AND a.user_id = ? AND a.id IN (${placeholders})
+       LEFT JOIN users actor ON actor.id = h.actor_user_id
+       WHERE h.lead_id IN (${leadPlaceholders}) AND (
+         CAST(JSON_UNQUOTE(JSON_EXTRACT(h.metadata, '$.assignmentId')) AS UNSIGNED) = a.id
+         OR CAST(JSON_UNQUOTE(JSON_EXTRACT(h.metadata, '$.endedAssignmentId')) AS UNSIGNED) = a.id
+         OR JSON_CONTAINS(JSON_EXTRACT(h.metadata, '$.endedAssignmentIds'), JSON_ARRAY(a.id))
+       )
+       ORDER BY h.created_at ASC, h.id ASC`, [user.id, ...assignmentIds, ...leadIds]
+    );
+    const assignmentEvents = new Map();
+    for (const event of events) {
+      const id = Number(event.assignment_id);
+      if (!assignmentEvents.has(id)) assignmentEvents.set(id, []);
+      assignmentEvents.get(id).push(presentActivity(event, `assignment-${id}-`));
+    }
+    const assignmentActivities = new Map();
+    for (const activity of activities) {
+      const id = Number(activity.matched_assignment_id);
+      if (!assignmentActivities.has(id)) assignmentActivities.set(id, []);
+      assignmentActivities.get(id).push(presentActivity(activity, "lead-"));
+    }
+    const rows = assignments.map((row) => {
+      const id = Number(row.assignment_id);
+      const ownEvents = [...(assignmentEvents.get(id) || []), ...(assignmentActivities.get(id) || [])]
+        .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)) || String(left.id).localeCompare(String(right.id)));
+      const assignment = {
+        id,
+        employeeName: row.employee_name,
+        type: row.assignment_type,
+        workStatus: row.work_status,
+        instruction: row.instruction,
+        latestUpdate: row.latest_update,
+        submittedAt: row.submitted_at,
+        reviewedAt: row.reviewed_at,
+        reviewInstruction: row.review_instruction,
+        startedAt: row.started_at,
+        endedAt: row.ended_at,
+        endedReason: row.ended_reason,
+        events: ownEvents,
+      };
+      return employeeLeadListRow({
+        id: row.lead_id,
+        customerName: row.customer_name,
+        phone: row.customer_phone,
+        alternatePhone: row.customer_alternate_phone,
+        address: row.address,
+        source: row.source,
+        sourceDetail: row.source_detail,
+        sourceTeamMemberId: row.source_team_member_user_id,
+        sourceTeamMemberName: row.source_team_member_name,
+        leadType: row.lead_type,
+        createdBy: row.creator_name,
+        referredBy: row.referred_by,
+        referrerPhone: row.referrer_phone,
+        channelPartner: row.channel_partner,
+        suryamitra: row.suryamitra,
+        ageDays: leadAgeDays({ created_at: row.created_at, lead_date: row.lead_date, completed_at: row.completed_at, status: row.status }),
+        leadDate: row.lead_date,
+        createdAt: row.created_at,
+        completedAt: row.completed_at,
+        status: row.status,
+        latestRemark: latestAssignmentRemark(assignment, ownEvents),
+      }, assignment);
+    });
+    return pageEmployeeRows(rows, listOptions);
   });
 };
 
@@ -789,9 +1066,9 @@ const updateBusinessDetails = async (id, body, user, requestKey) => {
   requireManager(user);
   const leadId = policy.validateId(id); const { channelPartner, suryamitra } = policy.validateTermsBody(body);
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const assignment = await lockCurrentAssignment(connection, leadId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
+    const assignment = user.role === "employee" ? await lockActiveSalesAssignmentForUser(connection, leadId, user.id) : null;
     policy.ensureTermsAccess(lead, assignment, user);
-    if (lead.status === "Completed") throw new policy.LeadError("Completed leads are read-only.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
     const changes = {};
     const lockedValue = (current, incoming, label) => {
@@ -802,9 +1079,14 @@ const updateBusinessDetails = async (id, body, user, requestKey) => {
     if (channelPartner !== undefined && !String(lead.channel_partner || "").trim() && channelPartner.trim()) changes.channelPartner = { oldValue: lead.channel_partner, newValue: channelPartner };
     if (suryamitra !== undefined && !String(lead.suryamitra || "").trim() && suryamitra.trim()) changes.suryamitra = { oldValue: lead.suryamitra, newValue: suryamitra };
     if (!Object.keys(changes).length) return loadLeadDetail(connection, leadId);
-    const nextCp = changes.channelPartner ? changes.channelPartner.newValue : lead.channel_partner;
-    const nextSm = changes.suryamitra ? changes.suryamitra.newValue : lead.suryamitra;
-    await connection.query("UPDATE leads SET channel_partner = ?, suryamitra = ?, version = version + 1 WHERE id = ?", [nextCp, nextSm, leadId]);
+    if (Number(lead.source_schema_version) === 2 && lead.source !== "Channel Sales") {
+      throw new policy.LeadError("CP and SM can only be filled after creation for Channel Sales leads.", 409, "SOURCE_FIELD_NOT_ALLOWED");
+    }
+    const updates = [];
+    const values = [];
+    if (changes.channelPartner) { updates.push("channel_partner = ?"); values.push(changes.channelPartner.newValue); }
+    if (changes.suryamitra) { updates.push("suryamitra = ?"); values.push(changes.suryamitra.newValue); }
+    await connection.query(`UPDATE leads SET ${updates.join(", ")}, version = version + 1 WHERE id = ?`, [...values, leadId]);
     await addActivity(connection, { leadId, actorId: user.id, type: "business_details_updated", message: "Channel Partner or Suryamitra details updated.", metadata: changes, requestKey });
     return loadLeadDetail(connection, leadId);
   });
@@ -815,21 +1097,21 @@ const submitEmployeeUpdate = async (id, body, user, assignmentId, requestKey) =>
   const leadId = policy.validateId(id); const expectedId = policy.validateAssignmentId(assignmentId);
   const remark = requiredRemark(body.remark, "Update");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const current = await lockAssignment(connection, leadId, expectedId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const current = await lockAssignment(connection, leadId, expectedId);
     policy.ensureActiveAssignment(lead, current, user.id, expectedId, current.assignment_type);
-    if (lead.status === "Completed") throw new policy.LeadError("Completed leads are read-only.", 409, "INVALID_TRANSITION");
     if (current.assignment_type === "execution") {
       policy.ensureExecutionAssignment(lead, current, user.id, expectedId);
       if (! ["assigned", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not ready for another submission.", 409, "INVALID_TRANSITION");
       await ensureUnusedRequest(connection, requestKey);
       await connection.query("UPDATE lead_assignments SET work_status = 'submitted', latest_update = ?, submitted_at = NOW(), review_instruction = NULL WHERE id = ?", [remark, current.id]);
       await addAssignmentEvent(connection, { assignmentId: current.id, leadId, actorId: user.id, type: "submitted", message: remark, requestKey });
+      await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
       await addActivity(connection, { leadId, actorId: user.id, type: "execution_submitted", message: "Execution work submitted for manager review.", metadata: { assignmentId: current.id }, requestKey });
       await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_manager_review", title: "Execution work needs review", message: "An assigned employee submitted execution work for review." });
       return employeeLeadView(await loadLeadDetail(connection, leadId), user.id);
     }
-    if (Number(lead.needs_creator_review) && lead.review_kind === "manager_update") throw new policy.LeadError("This update is already awaiting manager review.", 409, "DUPLICATE_SUBMISSION");
-    if (!current || current.assignment_type !== "sales" || !["assigned", "approved", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not ready for another update.", 409, "INVALID_TRANSITION");
+    if (!current || current.assignment_type !== "sales" || current.work_status === "submitted") throw new policy.LeadError("This assignment already has an update awaiting manager review.", 409, current?.work_status === "submitted" ? "DUPLICATE_SUBMISSION" : "INVALID_TRANSITION");
+    if (!["assigned", "approved", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not ready for another update.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
     await connection.query("UPDATE lead_assignments SET work_status = 'submitted', latest_update = ?, submitted_at = NOW(), reviewed_at = NULL, reviewed_by_user_id = NULL, review_instruction = NULL WHERE id = ?", [remark, current.id]);
     await connection.query("UPDATE leads SET latest_remark = ?, needs_creator_review = 1, review_kind = 'manager_update', version = version + 1 WHERE id = ?", [remark, leadId]);
@@ -849,18 +1131,26 @@ const reviewEmployeeUpdate = async (id, assignmentIdValue, body, user, requestKe
   if (!["acknowledge", "return"].includes(decision)) throw new policy.LeadError("Choose acknowledge or return.");
   const remark = decision === "return" ? requiredRemark(body.remark, "Return instruction") : policy.cleanText(body.remark, "Review remark", { max: 1000 });
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const assignment = await lockAssignment(connection, leadId, assignmentId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const assignment = await lockAssignment(connection, leadId, assignmentId);
     if (Number(lead.version) !== body.expectedVersion) throw new policy.LeadError("This lead changed while you were reviewing it. Refresh and review the current update.", 409, "STALE_REVIEW");
     const [updates] = await connection.query("SELECT id FROM lead_activities WHERE lead_id = ? AND event_type = 'employee_update_submitted' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.assignmentId')) AS UNSIGNED) = ? ORDER BY id DESC LIMIT 1 FOR UPDATE", [leadId, assignmentId]);
-    const isLegacyPending = assignment.assignment_type === "sales" && !assignment.ended_at && Number(lead.needs_creator_review) === 1 && lead.review_kind === "manager_update" && updates.length > 0;
-    if (assignment.assignment_type !== "sales" || assignment.ended_at || (assignment.work_status !== "submitted" && !isLegacyPending) || !Number(lead.needs_creator_review) || lead.review_kind !== "manager_update") throw new policy.LeadError("This assignment has no employee update awaiting review.", 409, "INVALID_TRANSITION");
+    const isLegacyPending = assignment.assignment_type === "sales" && !assignment.ended_at && assignment.work_status !== "submitted" && Number(lead.needs_creator_review) === 1 && lead.review_kind === "manager_update" && updates.length > 0;
+    if (assignment.assignment_type !== "sales" || assignment.ended_at || (assignment.work_status !== "submitted" && !isLegacyPending)) throw new policy.LeadError("This assignment has no employee update awaiting review.", 409, "INVALID_TRANSITION");
     if (!updates.length || Number(updates[0].id) !== updateActivityId) throw new policy.LeadError("This employee update is no longer the pending submission. Refresh and review the current update.", 409, "STALE_REVIEW");
     await ensureUnusedRequest(connection, requestKey);
     const message = remark || "Employee update reviewed by manager.";
     const workStatus = decision === "return" ? "rework_requested" : "assigned";
     await connection.query("UPDATE lead_assignments SET work_status = ?, reviewed_at = NOW(), reviewed_by_user_id = ?, review_instruction = ? WHERE id = ?", [workStatus, user.id, decision === "return" ? remark : null, assignmentId]);
     await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: decision === "return" ? "rework_requested" : "approved", message, requestKey });
-    await connection.query("UPDATE leads SET needs_creator_review = 0, review_kind = NULL, version = version + 1 WHERE id = ?", [leadId]);
+    const [pendingSalesReviews] = await connection.query(
+      "SELECT COUNT(*) AS pending_count FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'sales' AND ended_at IS NULL AND work_status = 'submitted'",
+      [leadId]
+    );
+    const hasPendingSalesReview = Number(pendingSalesReviews[0]?.pending_count || 0) > 0;
+    await connection.query(
+      "UPDATE leads SET needs_creator_review = ?, review_kind = ?, version = version + 1 WHERE id = ?",
+      [hasPendingSalesReview ? 1 : 0, hasPendingSalesReview ? "manager_update" : null, leadId]
+    );
     await addActivity(connection, { leadId, actorId: user.id, type: decision === "return" ? "manager_update_returned" : "manager_update_acknowledged", message, metadata: { decision, assignmentId, updateActivityId }, requestKey });
     await notify(connection, { recipientId: assignment.user_id, actorId: user.id, leadId, assignmentId, type: decision === "return" ? "lead_update_returned" : "lead_update_reviewed", title: decision === "return" ? "Manager instructions" : "Update reviewed", message });
     return loadLeadDetail(connection, leadId);
@@ -873,10 +1163,13 @@ const setManagerLeadStatus = async (id, body, user, requestKey) => {
   if (!["On Hold", "Cancelled", "Final"].includes(status)) throw new policy.LeadError("Choose On Hold, Cancelled, or Final.");
   const remark = requiredRemark(body.remark, "Manager decision remark");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const currentAssignments = await lockCurrentAssignments(connection, leadId);
-    if (lead.status === "Completed") throw new policy.LeadError("Completed leads can only receive manager remarks.", 409, "INVALID_TRANSITION");
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const currentAssignments = await lockCurrentAssignments(connection, leadId);
+    if (lead.status === "Completed") throw new policy.LeadError("Completed leads are read-only.", 409, "INVALID_TRANSITION");
     if (lead.status === status) throw new policy.LeadError("The lead already has this status.", 409, "NO_CHANGE");
     if (currentAssignments.some((assignment) => assignment.work_status === "submitted") || (Number(lead.needs_creator_review) === 1 && lead.review_kind === "manager_update")) throw new policy.LeadError("Review each pending employee submission before changing the lead status.", 409, "REVIEW_PENDING");
+    if (status !== "Final" && currentAssignments.some((assignment) => assignment.assignment_type === "execution" && assignment.work_status === "approved")) {
+      throw new policy.LeadError("An older approved assignment is still marked active. Review its history before changing this lead.", 409, "LEGACY_ACTIVE_APPROVED_ASSIGNMENT");
+    }
     if (status === "Final" && (lead.status === "Working" || lead.held_from_status === "Working")) throw new policy.LeadError("An execution lead cannot be finalized again.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
     await resolvePendingSalesSchedules(connection, lead, user.id, `Lead moved to ${status}: ${remark}`, requestKey);
@@ -898,60 +1191,77 @@ const setManagerLeadStatus = async (id, body, user, requestKey) => {
       [status, remark, heldFromStatus, status, status, leadId]
     );
     await addActivity(connection, { leadId, actorId: user.id, type: final ? "manager_finalized" : "manager_status_changed", message: remark, metadata: { from: lead.status, to: status, heldFromStatus, endedAssignmentIds: currentAssignments.map((assignment) => assignment.id) }, requestKey });
-    for (const current of currentAssignments) await notify(connection, { recipientId: current.user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_assignment_ended", title: "Lead assignment ended", message: `The manager changed this lead to ${status}.` });
+    for (const current of currentAssignments) await notify(connection, { recipientId: current.user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_assignment_ended", title: "Lead assignment ended", message: `The manager changed this lead to ${leadStatusLabel(status)}.` });
     if (final) await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, type: "lead_finalized", title: "Lead finalized", message: "A manager marked this lead Final." });
     return loadLeadDetail(connection, leadId);
   });
 };
 
-const createSalesAssignment = async (connection, lead, employee, userId, instruction, requestKey) => {
+const createSalesAssignment = async (connection, lead, employee, userId, instruction, requestKey, { additive = false } = {}) => {
   const sales = await salesDepartment(connection, true);
   const assignmentId = await insertAssignment(connection, { leadId: lead.id, employee, departmentId: sales.id, type: "sales", actorId: userId, instruction });
-  await connection.query(
-    `UPDATE leads SET status = 'Follow-up', assigned_to_user_id = ?, assigned_department_id = ?, current_department_id = ?,
-       needs_creator_review = 0, review_kind = NULL, held_from_status = NULL, version = version + 1 WHERE id = ?`,
-    [employee.id, sales.id, sales.id, lead.id]
-  );
+  if (additive) {
+    await connection.query(
+      "UPDATE leads SET current_department_id = ?, held_from_status = NULL, version = version + 1 WHERE id = ?",
+      [sales.id, lead.id]
+    );
+  } else {
+    await connection.query(
+      `UPDATE leads SET status = 'Follow-up', assigned_to_user_id = ?, assigned_department_id = ?, current_department_id = ?,
+         needs_creator_review = 0, review_kind = NULL, held_from_status = NULL, version = version + 1 WHERE id = ?`,
+      [employee.id, sales.id, sales.id, lead.id]
+    );
+  }
   await addActivity(connection, { leadId: lead.id, actorId: userId, type: "sales_assigned", message: `Sales follow-up assigned to ${employee.full_name}. ${instruction || ""}`.trim(), metadata: { userId: employee.id, assigneeName: employee.full_name, departmentId: sales.id, instruction: instruction || null }, requestKey });
   await notify(connection, { recipientId: employee.id, actorId: userId, leadId: lead.id, assignmentId, type: "lead_assigned", title: "Lead assigned", message: "A Sales lead is ready for follow-up." });
   return assignmentId;
 };
 
 const assignSalesLead = async (id, body, user, requestKey) => {
-  requireManager(user); allowBodyFields(body, ["assigneeId", "instruction", "reason", "scheduleDisposition", "scheduleReason"]); const leadId = policy.validateId(id); const assigneeId = policy.validateId(body.assigneeId, "Assignee id");
+  requireManager(user); allowBodyFields(body, ["assigneeId", "instruction", "scheduleDisposition", "scheduleReason"]); const leadId = policy.validateId(id); const assigneeId = policy.validateId(body.assigneeId, "Assignee id");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const current = await lockCurrentAssignment(connection, leadId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
+    const currentAssignments = await lockCurrentAssignments(connection, leadId);
+    const activeSales = currentAssignments.filter((assignment) => assignment.assignment_type === "sales");
+    if (currentAssignments.some((assignment) => assignment.assignment_type === "execution")) {
+      throw new policy.LeadError("Execution work must be resolved through manager review before assigning Sales employees.", 409, "ACTIVE_EXECUTION_ASSIGNMENT");
+    }
+    policy.ensureCanAssignSales(lead);
     await ensureUnusedRequest(connection, requestKey);
-    const reassigning = lead.status === "Follow-up" && current?.assignment_type === "sales" && !current.ended_at;
-    if (reassigning) {
-      if (current.work_status === "submitted" || (Number(lead.needs_creator_review) === 1 && lead.review_kind === "manager_update")) throw new policy.LeadError("Review the employee update before reassigning this Sales lead.", 409, "REVIEW_PENDING");
-    } else policy.ensureCanAssignSales(lead, current);
-    const reason = reassigning ? policy.cleanText(body.reason ?? body.instruction, "Reassignment reason", { required: true, max: 1000 }) : "";
+    if (activeSales.some((assignment) => Number(assignment.user_id) === assigneeId)) {
+      throw new policy.LeadError("This Sales employee already has an active assignment for the lead.", 409, "ACTIVE_SALES_ASSIGNMENT");
+    }
     const [pendingSchedules] = await connection.query("SELECT * FROM lead_sales_followups WHERE lead_id = ? AND status = 'pending' FOR UPDATE", [leadId]);
-    if (pendingSchedules.length && !["transfer", "cancel"].includes(body.scheduleDisposition)) throw new policy.LeadError("Choose whether to transfer or cancel the pending appointment with this Sales assignment.", 400, "SCHEDULE_DISPOSITION_REQUIRED", "scheduleDisposition");
+    let schedulesToResolve = [];
+    if (!activeSales.length && pendingSchedules.length) {
+      const assignedScheduleIds = [...new Set(pendingSchedules.map((schedule) => Number(schedule.assignment_id)).filter(Boolean))];
+      const [scheduleOwners] = assignedScheduleIds.length
+        ? await connection.query(`SELECT id, assignment_type, ended_at FROM lead_assignments WHERE id IN (${assignedScheduleIds.map(() => "?").join(",")}) FOR UPDATE`, assignedScheduleIds)
+        : [[]];
+      const scheduleOwnersById = new Map(scheduleOwners.map((assignment) => [Number(assignment.id), assignment]));
+      schedulesToResolve = pendingSchedules.filter((schedule) => {
+        if (!schedule.assignment_id) return true;
+        const owner = scheduleOwnersById.get(Number(schedule.assignment_id));
+        return owner?.assignment_type === "sales" && Boolean(owner.ended_at);
+      });
+    }
+    if (schedulesToResolve.length && !["transfer", "cancel"].includes(body.scheduleDisposition)) throw new policy.LeadError("Choose whether to transfer or cancel the unassigned pending appointment.", 400, "SCHEDULE_DISPOSITION_REQUIRED", "scheduleDisposition");
     if (body.scheduleDisposition && !["transfer", "cancel"].includes(body.scheduleDisposition)) throw new policy.LeadError("Choose transfer or cancel for the pending appointment.", 400, "LEAD_INVALID", "scheduleDisposition");
     const scheduleReason = policy.cleanText(body.scheduleReason, "Schedule disposition reason", { max: 500 });
-    if (pendingSchedules.length && body.scheduleDisposition === "cancel" && !scheduleReason) throw new policy.LeadError("Add a reason to cancel the pending appointment.", 400, "LEAD_INVALID", "scheduleReason");
+    if (schedulesToResolve.length && body.scheduleDisposition === "cancel" && !scheduleReason) throw new policy.LeadError("Add a reason to cancel the pending appointment.", 400, "LEAD_INVALID", "scheduleReason");
     const employee = await getActiveSalesEmployee(connection, assigneeId, true);
-    if (reassigning && Number(current.user_id) === Number(employee.id)) throw new policy.LeadError("Choose a different Sales employee.", 409, "NO_CHANGE");
-    if (reassigning) {
-      await endAssignment(connection, current, reason);
-      await addActivity(connection, { leadId, actorId: user.id, type: "sales_reassigned", message: reason, metadata: { endedAssignmentId: Number(current.id), oldAssigneeId: Number(current.user_id), newAssigneeId: Number(employee.id), scheduleDisposition: body.scheduleDisposition || null }, requestKey });
-      await addAssignmentEvent(connection, { assignmentId: current.id, leadId, actorId: user.id, type: "reassigned", message: reason, metadata: { newAssigneeId: Number(employee.id) }, requestKey });
-      await notify(connection, { recipientId: current.user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_assignment_ended", title: "Sales assignment reassigned", message: `Your Sales follow-up assignment for ${lead.customer_name} was reassigned.` });
-    }
-    const assignmentId = await createSalesAssignment(connection, lead, employee, user.id, body.instruction ? policy.cleanText(body.instruction, "Instruction", { max: 1000 }) : "Sales follow-up", reassigning ? `${requestKey}_new` : requestKey);
-    for (const schedule of pendingSchedules) {
+    const assignmentId = await createSalesAssignment(connection, lead, employee, user.id, body.instruction ? policy.cleanText(body.instruction, "Instruction", { max: 1000 }) : "Sales follow-up", requestKey, { additive: activeSales.length > 0 });
+    for (const schedule of schedulesToResolve) {
       if (body.scheduleDisposition === "transfer") {
         await connection.query("UPDATE lead_sales_followups SET assignment_id = ?, updated_by_user_id = ?, version = version + 1 WHERE id = ?", [assignmentId, user.id, schedule.id]);
         await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId, assignmentId: schedule.assignment_id, actorId: user.id, type: "changed", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason: "Transferred to the newly assigned Sales employee.", manager: true, requestKey: `${requestKey}_schedule_transfer_${schedule.id}` });
-        await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, scheduleId: schedule.id, type: "lead_schedule_changed", title: "Appointment assigned to you", message: `A pending ${schedule.action} for ${lead.customer_name} on ${schedule.scheduled_date}${schedule.scheduled_time ? ` at ${String(schedule.scheduled_time).slice(0, 5)}` : ""} was transferred to your assignment.` });
+        await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, scheduleId: schedule.id, type: "lead_schedule_changed", title: "Appointment assigned to you", message: `A pending ${contactActionLabel(schedule.action)} for ${lead.customer_name} on ${schedule.scheduled_date}${schedule.scheduled_time ? ` at ${String(schedule.scheduled_time).slice(0, 5)}` : ""} was transferred to your assignment.` });
       } else {
         await connection.query("UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, schedule.id]);
         await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId, assignmentId: schedule.assignment_id, actorId: user.id, type: "cancelled", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason: scheduleReason, manager: true, requestKey: `${requestKey}_schedule_cancel_${schedule.id}` });
         if (schedule.assignment_id) {
           const [previousOwner] = await connection.query("SELECT user_id FROM lead_assignments WHERE id = ?", [schedule.assignment_id]);
-          if (previousOwner.length) await notify(connection, { recipientId: previousOwner[0].user_id, actorId: user.id, leadId, assignmentId: schedule.assignment_id, scheduleId: schedule.id, type: "lead_schedule_cancelled", title: "Appointment cancelled", message: `The appointment for ${lead.customer_name} was cancelled during Sales reassignment. Reason: ${scheduleReason}` });
+          if (previousOwner.length) await notify(connection, { recipientId: previousOwner[0].user_id, actorId: user.id, leadId, assignmentId: schedule.assignment_id, scheduleId: schedule.id, type: "lead_schedule_cancelled", title: "Appointment cancelled", message: `The appointment for ${lead.customer_name} was cancelled while assigning Sales. Reason: ${scheduleReason}` });
         }
       }
     }
@@ -964,7 +1274,7 @@ const returnFinalToSales = async (id, body, user, requestKey) => {
   const leadId = policy.validateId(id); const assigneeId = policy.validateId(body.assigneeId, "Sales assignee id");
   const instruction = requiredRemark(body.instruction, "Sales instruction");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const current = await lockCurrentAssignment(connection, leadId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const current = await lockCurrentAssignment(connection, leadId);
     if (current || !(lead.status === "Final" || (lead.status === "On Hold" && lead.held_from_status === "Final"))) {
       throw new policy.LeadError("Only a Final lead without an active assignment can be returned to Sales.", 409, "INVALID_TRANSITION");
     }
@@ -976,58 +1286,50 @@ const returnFinalToSales = async (id, body, user, requestKey) => {
   });
 };
 
-const startOrReassignExecution = async (id, body, user, requestKey) => {
-  requireManager(user); allowBodyFields(body, ["employeeIds", "instruction", "instructionOverrides"]);
+const assignExecution = async (id, body, user, requestKey) => {
+  requireManager(user); allowBodyFields(body, ["employeeId", "instruction"]);
   const leadId = policy.validateId(id);
-  if (!Array.isArray(body.employeeIds) || body.employeeIds.length < 1 || body.employeeIds.length > 50) throw new policy.LeadError("Select between one and 50 employees.", 422, "INVALID_ASSIGNEES");
-  const employeeIds = body.employeeIds.map((value) => policy.validateId(value, "Employee id"));
-  if (new Set(employeeIds).size !== employeeIds.length) throw new policy.LeadError("An employee can only be selected once.", 422, "DUPLICATE_ASSIGNEE");
-  const instruction = requiredRemark(body.instruction, "Work instructions");
-  const overrides = body.instructionOverrides ?? {};
-  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides) || Object.keys(overrides).some((key) => !employeeIds.includes(Number(key)))) throw new policy.LeadError("Instruction overrides must belong to selected employees.", 422, "INVALID_INSTRUCTION_OVERRIDE");
+  const employeeId = policy.validateId(body.employeeId, "Employee id");
+  const instruction = policy.cleanText(body.instruction, "Instructions for employee", { max: 1000 });
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
     const current = await lockCurrentAssignments(connection, leadId);
     const canStart = lead.status === "Final" || (lead.status === "On Hold" && ["Final", "Working"].includes(lead.held_from_status));
     if (lead.status !== "Working" && !canStart) throw new policy.LeadError("Execution can only be assigned to a Final, Working, or held execution lead.", 409, "INVALID_TRANSITION");
     if (canStart && current.length) throw new policy.LeadError("Held or Final leads cannot have active work assignments.", 409, "INVALID_TRANSITION");
+    const activeExecution = current.filter((assignment) => assignment.assignment_type === "execution");
+    if (lead.status === "Working" && activeExecution.length) throw new policy.LeadError("The current execution assignment must be approved or resolved before another employee can be assigned.", 409, "ACTIVE_EXECUTION_ASSIGNMENT");
+    if (lead.status === "Working") {
+      const [previousExecution] = await connection.query(
+        "SELECT id, work_status FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'execution' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+        [leadId]
+      );
+      if (previousExecution.length && previousExecution[0].work_status !== "approved") throw new policy.LeadError("The previous execution assignment was not approved. Review its history before assigning another employee.", 409, "PREVIOUS_EXECUTION_UNRESOLVED");
+    }
     await ensureUnusedRequest(connection, requestKey);
     const [employees] = await connection.query(
       `SELECT u.id,u.full_name,u.email,e.department_id,d.name AS department_name
        FROM users u INNER JOIN employees e ON e.user_id=u.id
        INNER JOIN departments d ON d.id=e.department_id
-       WHERE u.id IN (?) AND u.role='employee' AND u.status='approved' AND u.is_active=1
-       ORDER BY u.id FOR UPDATE`, [employeeIds]
+       WHERE u.id = ? AND u.role='employee' AND u.status='approved' AND u.is_active=1
+       LIMIT 1 FOR UPDATE`, [employeeId]
     );
-    const found = new Set(employees.map((employee) => Number(employee.id)));
-    const invalid = employeeIds.filter((employeeId) => !found.has(employeeId));
-    if (invalid.length) throw new policy.LeadError(`These employee accounts are inactive or unavailable: ${invalid.join(", ")}. No work was assigned.`, 422, "INVALID_ASSIGNEES");
-    const [duplicates] = await connection.query(
-      `SELECT user_id FROM lead_assignments WHERE lead_id=? AND assignment_type='execution' AND ended_at IS NULL AND user_id IN (?)`, [leadId, employeeIds]
-    );
-    if (duplicates.length) throw new policy.LeadError(`Already assigned: ${duplicates.map((item) => item.user_id).join(", ")}. No work was assigned.`, 409, "DUPLICATE_ACTIVE_ASSIGNMENT");
-    const created = [];
-    for (const employee of employees) {
-      const override = Object.hasOwn(overrides, String(employee.id)) ? policy.cleanText(overrides[String(employee.id)], "Instruction override", { max: 1000 }) : "";
-      const employeeInstruction = override || instruction;
-      const assignmentId = await insertAssignment(connection, { leadId, employee, departmentId: employee.department_id, type: "execution", actorId: user.id, instruction: employeeInstruction });
-      await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: "assigned", message: employeeInstruction, metadata: { employeeName: employee.full_name }, requestKey });
-      created.push({ ...employee, assignmentId, instruction: employeeInstruction });
-    }
+    if (!employees.length) throw new policy.LeadError(`Employee account ${employeeId} is inactive or unavailable. No work was assigned.`, 422, "INVALID_ASSIGNEES");
+    const employee = employees[0];
+    const assignmentId = await insertAssignment(connection, { leadId, employee, departmentId: employee.department_id, type: "execution", actorId: user.id, instruction });
+    await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: "assigned", message: instruction || "Execution assigned.", metadata: { employeeName: employee.full_name }, requestKey });
     if (canStart) {
       await connection.query(
         `UPDATE leads SET status='Working', current_department_id=?, assigned_to_user_id=NULL,
          assigned_department_id=NULL, work_started_at=COALESCE(work_started_at,NOW()),
          work_review_pending=0, work_review_submitted_at=NULL, needs_creator_review=0,
-         held_from_status=NULL, review_kind=NULL, version=version+1 WHERE id=?`, [employees[0].department_id, leadId]
+         held_from_status=NULL, review_kind=NULL, version=version+1 WHERE id=?`, [employee.department_id, leadId]
       );
     } else {
-      await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
+      await connection.query("UPDATE leads SET current_department_id=?, version=version+1 WHERE id=?", [employee.department_id, leadId]);
     }
-    const eventType = canStart ? "execution_started" : "execution_assignments_added";
-    const eventMessage = canStart ? `Execution started with ${created.length} employee assignment${created.length === 1 ? "" : "s"}.` : `Added ${created.length} execution assignment${created.length === 1 ? "" : "s"}.`;
-    await addActivity(connection, { leadId, actorId: user.id, type: eventType, message: eventMessage, metadata: { assignmentCount: created.length, assignees: created.map((employee) => ({ userId: employee.id, fullName: employee.full_name })) }, requestKey });
-    for (const employee of created) await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId: created.find((item) => Number(item.id) === Number(employee.id))?.assignmentId, type: "lead_execution_assigned", title: "Execution work assigned", message: "Execution work is assigned to you." });
+    await addActivity(connection, { leadId, actorId: user.id, type: canStart ? "execution_started" : "execution_assignments_added", message: `${canStart ? "Execution started" : "Execution assigned"} to ${employee.full_name}.`, metadata: { assignmentId, assigneeId: employee.id, assigneeName: employee.full_name }, requestKey });
+    await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, type: "lead_execution_assigned", title: "Execution work assigned", message: "Execution work is assigned to you." });
     return loadLeadDetail(connection, leadId);
   });
 };
@@ -1040,13 +1342,19 @@ const reviewExecutionAssignment = async (id, assignmentIdValue, body, user, requ
   if (!["approve", "rework"].includes(decision)) throw new policy.LeadError("Choose approve or request rework.");
   const remark = decision === "rework" ? requiredRemark(body.remark, "Rework instructions") : policy.cleanText(body.remark, "Review remark", { max: 1000 });
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const assignment = await lockAssignment(connection, leadId, assignmentId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const assignment = await lockAssignment(connection, leadId, assignmentId);
     if (Number(lead.version) !== body.expectedVersion) throw new policy.LeadError("This lead changed while you were reviewing the assignment. Refresh and review the current submission.", 409, "STALE_REVIEW");
     if (lead.status !== "Working" || assignment.assignment_type !== "execution" || assignment.ended_at || assignment.work_status !== "submitted") throw new policy.LeadError("This assignment has no submission awaiting review.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
     const status = decision === "approve" ? "approved" : "rework_requested";
     const message = remark || "Execution work approved by manager.";
-    await connection.query("UPDATE lead_assignments SET work_status=?, reviewed_at=NOW(), reviewed_by_user_id=?, review_instruction=? WHERE id=?", [status, user.id, decision === "rework" ? remark : null, assignmentId]);
+    await connection.query(
+      `UPDATE lead_assignments SET work_status=?, reviewed_at=NOW(), reviewed_by_user_id=?, review_instruction=?,
+       ended_at=CASE WHEN ? = 'approved' THEN NOW() ELSE ended_at END,
+       ended_reason=CASE WHEN ? = 'approved' THEN ? ELSE ended_reason END
+       WHERE id=?`,
+      [status, user.id, decision === "rework" ? remark : null, status, status, decision === "approve" ? "Approved by manager." : null, assignmentId]
+    );
     await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: status, message, requestKey });
     await addActivity(connection, { leadId, actorId: user.id, type: decision === "approve" ? "execution_assignment_approved" : "execution_assignment_rework_requested", message, metadata: { assignmentId }, requestKey });
     await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
@@ -1055,61 +1363,27 @@ const reviewExecutionAssignment = async (id, assignmentIdValue, body, user, requ
   });
 };
 
-const reassignExecutionAssignment = async (id, assignmentIdValue, body, user, requestKey) => {
-  requireManager(user); allowBodyFields(body, ["employeeId", "instruction", "reason"]);
-  const leadId = policy.validateId(id); const assignmentId = policy.validateAssignmentId(assignmentIdValue);
-  const employeeId = policy.validateId(body.employeeId, "Employee id");
-  const instruction = requiredRemark(body.instruction, "Work instructions");
-  const reason = requiredRemark(body.reason, "Reassignment reason");
-  return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const old = await lockAssignment(connection, leadId, assignmentId);
-    if (lead.status !== "Working" || old.assignment_type !== "execution" || old.ended_at) throw new policy.LeadError("Only an active Working assignment can be reassigned.", 409, "INVALID_TRANSITION");
-    if (Number(old.user_id) === employeeId) throw new policy.LeadError("Choose a different employee for reassignment.", 409, "DUPLICATE_ACTIVE_ASSIGNMENT");
-    await ensureUnusedRequest(connection, requestKey);
-    const employee = await getActiveEmployee(connection, employeeId, true);
-    const [duplicate] = await connection.query("SELECT id FROM lead_assignments WHERE lead_id=? AND assignment_type='execution' AND user_id=? AND ended_at IS NULL LIMIT 1", [leadId, employeeId]);
-    if (duplicate.length) throw new policy.LeadError("This employee already has active work on the lead.", 409, "DUPLICATE_ACTIVE_ASSIGNMENT");
-    await connection.query("UPDATE lead_assignments SET ended_at=NOW(),ended_reason=?,work_status='ended' WHERE id=?", [reason, assignmentId]);
-    await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: "reassigned", message: reason, requestKey });
-    const newAssignmentId = await insertAssignment(connection, { leadId, employee, departmentId: employee.department_id, type: "execution", actorId: user.id, instruction });
-    await addAssignmentEvent(connection, { assignmentId: newAssignmentId, leadId, actorId: user.id, type: "assigned", message: instruction, metadata: { replacedAssignmentId: assignmentId }, requestKey });
-    await addActivity(connection, { leadId, actorId: user.id, type: "execution_reassigned", message: reason, metadata: { endedAssignmentId: assignmentId, newAssignmentId, assigneeName: employee.full_name }, requestKey });
-    await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
-    await notify(connection, { recipientId: old.user_id, actorId: user.id, leadId, assignmentId, type: "lead_assignment_ended", title: "Work reassigned", message: "Your execution assignment has ended." });
-    await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId: newAssignmentId, type: "lead_execution_assigned", title: "Execution work assigned", message: "Execution work is assigned to you." });
-    return loadLeadDetail(connection, leadId);
-  });
-};
-
-const endExecutionAssignment = async (id, assignmentIdValue, body, user, requestKey) => {
-  requireManager(user); allowBodyFields(body, ["reason"]);
-  const leadId = policy.validateId(id); const assignmentId = policy.validateAssignmentId(assignmentIdValue);
-  const reason = requiredRemark(body.reason, "Reason");
-  return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const assignment = await lockAssignment(connection, leadId, assignmentId);
-    if (lead.status !== "Working" || assignment.assignment_type !== "execution" || assignment.ended_at) throw new policy.LeadError("Only an active Working assignment can be ended.", 409, "INVALID_TRANSITION");
-    await ensureUnusedRequest(connection, requestKey);
-    await connection.query("UPDATE lead_assignments SET ended_at=NOW(),ended_reason=?,work_status='ended' WHERE id=?", [reason, assignmentId]);
-    await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: "ended", message: reason, requestKey });
-    await addActivity(connection, { leadId, actorId: user.id, type: "execution_assignment_ended", message: reason, metadata: { assignmentId }, requestKey });
-    await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
-    await notify(connection, { recipientId: assignment.user_id, actorId: user.id, leadId, assignmentId, type: "lead_assignment_ended", title: "Work assignment ended", message: reason });
-    return loadLeadDetail(connection, leadId);
-  });
-};
-
 const completeLead = async (id, body, user, requestKey) => {
   requireManager(user); allowBodyFields(body, ["completionRemark"]); const leadId = policy.validateId(id); const remark = requiredRemark(body.completionRemark, "Completion remark");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const currentAssignments = await lockCurrentAssignments(connection, leadId);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const currentAssignments = await lockCurrentAssignments(connection, leadId);
     await ensureUnusedRequest(connection, requestKey);
     policy.ensureCanComplete(lead);
-    const unresolved = currentAssignments.filter((assignment) => assignment.assignment_type === "execution" && assignment.work_status !== "approved");
-    if (unresolved.length) throw new policy.LeadError(`Approve or explicitly end all active assignments before completing this lead (${unresolved.length} unresolved).`, 409, "ASSIGNMENTS_UNRESOLVED");
+    if (currentAssignments.some((assignment) => assignment.work_status === "submitted") || (Number(lead.needs_creator_review) === 1 && lead.review_kind === "manager_update")) {
+      throw new policy.LeadError("Review all pending employee submissions before completing this lead.", 409, "REVIEW_PENDING");
+    }
+    const [executionAssignments] = await connection.query(
+      "SELECT id, work_status, ended_at FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'execution' ORDER BY id FOR UPDATE",
+      [leadId]
+    );
+    const approvedCount = executionAssignments.filter((assignment) => assignment.work_status === "approved").length;
+    if (!approvedCount) throw new policy.LeadError("Approve at least one execution assignment before completing this lead.", 409, "NO_APPROVED_EXECUTION");
+    const activeExecution = executionAssignments.filter((assignment) => !assignment.ended_at);
+    const unresolved = executionAssignments.filter((assignment) => ["assigned", "submitted", "rework_requested"].includes(assignment.work_status));
+    if (activeExecution.length || unresolved.length) throw new policy.LeadError("Resolve all active execution assignments and pending reviews before completing this lead.", 409, "ASSIGNMENTS_UNRESOLVED");
     await resolvePendingSalesSchedules(connection, lead, user.id, `Lead completed: ${remark}`, requestKey);
     for (const assignment of currentAssignments) {
       await endAssignment(connection, assignment, "Lead completed.");
-      if (assignment.assignment_type === "execution") await addAssignmentEvent(connection, { assignmentId: assignment.id, leadId, actorId: user.id, type: "lead_completed", message: "Lead completed.", requestKey });
       await notify(connection, { recipientId: assignment.user_id, actorId: user.id, leadId, assignmentId: assignment.id, type: "lead_completed", title: "Lead completed", message: "The manager completed this lead." });
     }
     await connection.query(
@@ -1136,25 +1410,15 @@ const completeLead = async (id, body, user, requestKey) => {
   });
 };
 
-const addManagerRemark = async (id, body, user, requestKey) => {
-  requireManager(user); allowBodyFields(body, ["remark", "nextFollowUp"]); const leadId = policy.validateId(id); const remark = requiredRemark(body.remark);
-  return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); await ensureUnusedRequest(connection, requestKey);
-    if (lead.status === "Completed" && body.nextFollowUp !== undefined) throw new policy.LeadError("Completed leads can only receive remarks.", 409, "INVALID_TRANSITION");
-    const nextFollowUp = body.nextFollowUp === undefined ? lead.next_follow_up_date : policy.validateFollowUp(body.nextFollowUp, lead.lead_date);
-    await connection.query("UPDATE leads SET latest_remark = ?, next_follow_up_date = ?, version = version + 1 WHERE id = ?", [remark, nextFollowUp, leadId]);
-    await addActivity(connection, { leadId, actorId: user.id, type: "manager_remark", message: remark, metadata: { nextFollowUp }, requestKey });
-    return loadLeadDetail(connection, leadId);
-  });
-};
-
 const deleteLead = async (idValue, user) => {
   requireManager(user);
   const leadId = policy.validateId(idValue);
   return withTransaction(async (connection) => {
     // Every lead mutation locks this row first. This serializes deletion against
     // assignment, submission, review, and schedule writes for the same lead.
-    await lockLead(connection, leadId);
+    const lead = await lockLead(connection, leadId);
+    // Permanent deletion is the sole mutation permitted for completed leads.
+    assertLeadMutable(lead, { allowCancelled: true, allowCompleted: true });
     const [assignmentRows] = await connection.query("SELECT id FROM lead_assignments WHERE lead_id = ? FOR UPDATE", [leadId]);
     const assignmentIds = assignmentRows.map((row) => Number(row.id));
     const [scheduleRows] = await connection.query("SELECT id FROM lead_sales_followups WHERE lead_id = ? FOR UPDATE", [leadId]);
@@ -1197,7 +1461,7 @@ const validateScheduleDateTime = (date, time) => {
   return { date, time: cleanTime };
 };
 const insertScheduleEvent = async (connection, values) => {
-  await connection.query(
+  const [result] = await connection.query(
     `INSERT INTO lead_sales_followup_events
       (schedule_id, lead_id, assignment_id, actor_user_id, event_type, previous_date, previous_time,
        new_date, new_time, action, note, reason, outcome, manager_acknowledged_by_user_id, manager_acknowledged_at, request_key)
@@ -1206,6 +1470,7 @@ const insertScheduleEvent = async (connection, values) => {
       values.date || null, values.time || null, values.action || null, values.note || null, values.reason || null, values.outcome || null,
       values.manager ? values.actorId : null, values.manager ? new Date() : null, values.requestKey]
   );
+  return Number(result.insertId);
 };
 const ensureScheduleActor = async (connection, lead, user, requestedAssignmentId = null) => {
   if (user.role === "manager") {
@@ -1221,47 +1486,56 @@ const ensureScheduleActor = async (connection, lead, user, requestedAssignmentId
   policy.ensureCurrentSalesAssignment(lead, assignment, user.id, assignmentId);
   return assignment;
 };
-const insertScheduleNotice = async (connection, { lead, assignment, actorId, actorRole, scheduleId, type, message }) => {
+const insertScheduleNotice = async (connection, { lead, assignment, actorId, actorRole, scheduleId, scheduleEventId, type, message }) => {
   if (!assignment) return;
   const recipientId = actorRole === "employee" ? lead.created_by_user_id : assignment.user_id;
-  await notify(connection, { recipientId, actorId, leadId: lead.id, assignmentId: assignment.id, scheduleId, type, title: type === "lead_schedule_review" ? "Sales follow-up needs acknowledgement" : "Sales follow-up updated", message });
+  await notify(connection, { recipientId, actorId, leadId: lead.id, assignmentId: assignment.id, scheduleId, scheduleEventId, type, title: type === "lead_schedule_review" ? "Scheduled contact needs acknowledgement" : "Scheduled contact updated", message });
+};
+const validateNewContact = (body) => {
+  if (!["call", "visit"].includes(body.action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
+  return { action: body.action, ...validateScheduleDateTime(body.date, body.time), note: policy.cleanText(body.note, "Note", { max: 500 }) };
+};
+// Shared by lead creation and the existing endpoint, using the caller's transaction.
+const createContact = async (connection, { lead, assignment, contact, user, requestKey }) => {
+  const [created] = await connection.query(
+    "INSERT INTO lead_sales_followups (lead_id, assignment_id, action, scheduled_date, scheduled_time, note, created_by_user_id, updated_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [lead.id, assignment?.id || null, contact.action, contact.date, contact.time, contact.note || null, user.id, user.id]
+  );
+  const scheduleId = Number(created.insertId);
+  const eventId = await insertScheduleEvent(connection, { scheduleId, leadId: lead.id, assignmentId: assignment?.id || null, actorId: user.id, type: "created", ...contact, manager: user.role === "manager", requestKey });
+  await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: user.role === "manager" ? "lead_schedule_changed" : "lead_schedule_review", message: `${user.full_name || "A user"} scheduled a ${contactActionLabel(contact.action)} for ${lead.customer_name} on ${contact.date}${contact.time ? ` at ${contact.time}` : ""}.` });
 };
 const scheduleLeadFollowup = async (leadIdValue, body, user, assignmentIdValue, requestKey, scheduleIdValue = null) => {
   allowBodyFields(body, ["assignmentId", "action", "date", "time", "note", "reason", "expectedVersion"]);
   const leadId = policy.validateId(leadIdValue);
   const dateTime = validateScheduleDateTime(body.date, body.time);
   const action = body.action;
-  if (!["call", "visit", "follow-up"].includes(action)) throw new policy.LeadError("Choose Call, Visit, or Follow-up.", 400, "LEAD_INVALID", "action");
+  if (!["call", "visit", ...(scheduleIdValue !== null ? ["follow-up"] : [])].includes(action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
   const note = policy.cleanText(body.note, "Note", { max: 500 });
   const reason = policy.cleanText(body.reason, "Reason", { max: 500 });
   const scheduleId = scheduleIdValue === null ? null : policy.validateId(scheduleIdValue, "Schedule id");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId);
-    if (!["Pending", "Follow-up"].includes(lead.status)) throw new policy.LeadError("Sales follow-ups are available only while the lead is in Sales follow-up.", 409, "INVALID_TRANSITION");
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
+    if (!["Pending", "Follow-up"].includes(lead.status)) throw new policy.LeadError(`Scheduled contacts are available only while the lead is Pending or ${leadStatusLabel("Follow-up")}.`, 409, "INVALID_TRANSITION");
     const assignment = await ensureScheduleActor(connection, lead, user, user.role === "employee" ? assignmentIdValue : (body.assignmentId ?? assignmentIdValue));
     await ensureUnusedScheduleRequest(connection, requestKey);
     if (scheduleId === null) {
       const [existing] = await connection.query("SELECT id FROM lead_sales_followups WHERE lead_id = ? AND status = 'pending' AND (assignment_id <=> ?) LIMIT 1 FOR UPDATE", [leadId, assignment?.id || null]);
       if (existing.length) throw new policy.LeadError("A pending appointment already exists. Edit it or complete it first.", 409, "PENDING_SCHEDULE_EXISTS");
-      const [created] = await connection.query(
-        `INSERT INTO lead_sales_followups (lead_id, assignment_id, action, scheduled_date, scheduled_time, note, created_by_user_id, updated_by_user_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [leadId, assignment?.id || null, action, dateTime.date, dateTime.time, note || null, user.id, user.id]
-      );
-      const id = Number(created.insertId);
-      await insertScheduleEvent(connection, { scheduleId: id, leadId, assignmentId: assignment?.id || null, actorId: user.id, type: "created", date: dateTime.date, time: dateTime.time, action, note, manager: user.role === "manager", requestKey });
-      await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId: id, type: user.role === "manager" ? "lead_schedule_changed" : "lead_schedule_review", message: `${user.full_name || "A user"} scheduled a ${action} for ${lead.customer_name} on ${dateTime.date}${dateTime.time ? ` at ${dateTime.time}` : ""}.` });
+      await createContact(connection, { lead, assignment, contact: { action, ...dateTime, note }, user, requestKey });
     } else {
       const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE id = ? AND lead_id = ? LIMIT 1 FOR UPDATE", [scheduleId, leadId]);
       if (!rows.length || rows[0].status !== "pending") throw new policy.LeadError("This appointment is no longer pending.", 409, "STALE_SCHEDULE");
       const current = rows[0];
+      if (action === "follow-up" && current.action !== "follow-up") throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
       if (Number(body.expectedVersion) !== Number(current.version)) throw new policy.LeadError("This appointment changed. Refresh the schedule before saving.", 409, "STALE_SCHEDULE");
       if (Number(current.assignment_id) !== Number(assignment?.id || 0)) throw new policy.LeadError("This appointment belongs to another assignment.", 403, "FORBIDDEN");
       const dateChanged = String(current.scheduled_date).slice(0, 10) !== dateTime.date || (current.scheduled_time ? String(current.scheduled_time).slice(0, 5) : null) !== dateTime.time;
       if (dateChanged && !reason) throw new policy.LeadError("Add a short reason for changing the appointment date or time.", 400, "LEAD_INVALID", "reason");
       if (!dateChanged && action === current.action && note === (current.note || "")) throw new policy.LeadError("No appointment changes were made.", 409, "NO_CHANGE");
       await connection.query("UPDATE lead_sales_followups SET action = ?, scheduled_date = ?, scheduled_time = ?, note = ?, updated_by_user_id = ?, version = version + 1 WHERE id = ?", [action, dateTime.date, dateTime.time, note || null, user.id, scheduleId]);
-      await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment?.id || null, actorId: user.id, type: dateChanged ? "changed" : "changed", previousDate: String(current.scheduled_date).slice(0, 10), previousTime: current.scheduled_time, date: dateTime.date, time: dateTime.time, action, note, reason: reason || null, manager: user.role === "manager", requestKey });
-      await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, type: user.role === "manager" ? "lead_schedule_changed" : "lead_schedule_review", message: `${user.full_name || "A user"} changed the ${action} for ${lead.customer_name} to ${dateTime.date}${dateTime.time ? ` at ${dateTime.time}` : ""}${reason ? `. Reason: ${reason}` : ""}.` });
+      const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment?.id || null, actorId: user.id, type: dateChanged ? "changed" : "changed", previousDate: String(current.scheduled_date).slice(0, 10), previousTime: current.scheduled_time, date: dateTime.date, time: dateTime.time, action, note, reason: reason || null, manager: user.role === "manager", requestKey });
+      await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: user.role === "manager" ? "lead_schedule_changed" : "lead_schedule_review", message: `${user.full_name || "A user"} changed the ${contactActionLabel(action)} for ${lead.customer_name} to ${dateTime.date}${dateTime.time ? ` at ${dateTime.time}` : ""}${reason ? `. Reason: ${reason}` : ""}.` });
     }
     await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
     return { lead: await loadLeadDetail(connection, leadId), schedules: await loadLeadSchedules(connection, leadId) };
@@ -1272,15 +1546,15 @@ const completeSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, a
   const leadId = policy.validateId(leadIdValue); const scheduleId = policy.validateId(scheduleIdValue, "Schedule id");
   const outcome = policy.cleanText(body.outcome, "Outcome", { required: true, max: 1000 });
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); const assignment = await ensureScheduleActor(connection, lead, user, assignmentIdValue);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const assignment = await ensureScheduleActor(connection, lead, user, assignmentIdValue);
     await ensureUnusedScheduleRequest(connection, requestKey);
     const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE id = ? AND lead_id = ? LIMIT 1 FOR UPDATE", [scheduleId, leadId]);
     const current = rows[0];
     if (!current || current.status !== "pending" || Number(current.assignment_id) !== Number(assignment.id)) throw new policy.LeadError("This appointment is no longer pending on your active assignment.", 409, "STALE_SCHEDULE");
     await connection.query("UPDATE lead_sales_followups SET status = 'completed', completed_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, scheduleId]);
-    await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment.id, actorId: user.id, type: "outcome", previousDate: current.scheduled_date, previousTime: current.scheduled_time, date: current.scheduled_date, time: current.scheduled_time, action: current.action, note: current.note, outcome, requestKey });
+    const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment.id, actorId: user.id, type: "outcome", previousDate: current.scheduled_date, previousTime: current.scheduled_time, date: current.scheduled_date, time: current.scheduled_time, action: current.action, note: current.note, outcome, requestKey });
     await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
-    await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: assignment.id, scheduleId, type: "lead_schedule_review", title: "Follow-up outcome needs acknowledgement", message: `${user.full_name || "An employee"} recorded a follow-up outcome for ${lead.customer_name}: ${outcome}` });
+    await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: assignment.id, scheduleId, scheduleEventId: eventId, type: "lead_schedule_review", title: "Contact outcome needs acknowledgement", message: `${user.full_name || "An employee"} recorded a follow-up outcome for ${lead.customer_name}: ${outcome}` });
     return { lead: await loadLeadDetail(connection, leadId), schedules: await loadLeadSchedules(connection, leadId) };
   });
 };
@@ -1289,7 +1563,7 @@ const cancelSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, req
   const leadId = policy.validateId(leadIdValue); const scheduleId = policy.validateId(scheduleIdValue, "Schedule id");
   const reason = policy.cleanText(body.reason, "Reason", { required: true, max: 500 });
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); await ensureUnusedScheduleRequest(connection, requestKey);
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead); await ensureUnusedScheduleRequest(connection, requestKey);
     const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE id = ? AND lead_id = ? LIMIT 1 FOR UPDATE", [scheduleId, leadId]);
     const current = rows[0];
     if (!current || current.status !== "pending") throw new policy.LeadError("This appointment is no longer pending.", 409, "STALE_SCHEDULE");
@@ -1307,14 +1581,22 @@ const cancelSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, req
 const acknowledgeSalesFollowupEvent = async (leadIdValue, eventIdValue, user, requestKey) => {
   requireManager(user); const leadId = policy.validateId(leadIdValue); const eventId = policy.validateId(eventIdValue, "Schedule event id");
   return withTransaction(async (connection) => {
-    const lead = await lockLead(connection, leadId); await ensureUnusedScheduleRequest(connection, requestKey);
-    if (lead.status === "Completed") throw new policy.LeadError("Completed leads do not have actionable schedule reviews.", 409, "STALE_SCHEDULE_REVIEW");
-    const [rows] = await connection.query("SELECT id, manager_acknowledged_at, review_close_reason FROM lead_sales_followup_events WHERE id = ? AND lead_id = ? AND event_type IN ('created','changed','outcome') LIMIT 1 FOR UPDATE", [eventId, leadId]);
+    const lead = await lockLead(connection, leadId);
+    const [rows] = await connection.query("SELECT id, schedule_id, manager_acknowledged_at, review_close_reason FROM lead_sales_followup_events WHERE id = ? AND lead_id = ? AND event_type IN ('created','changed','outcome') LIMIT 1 FOR UPDATE", [eventId, leadId]);
     if (!rows.length) throw new policy.LeadError("This schedule update is unavailable.", 404, "NOT_FOUND");
-    if (rows[0].manager_acknowledged_at) throw new policy.LeadError("This schedule update was already acknowledged.", 409, "ALREADY_ACKNOWLEDGED");
-    if (rows[0].review_close_reason) throw new policy.LeadError("This schedule update is no longer awaiting review.", 409, "STALE_SCHEDULE_REVIEW");
+    // A completion close is a system resolution, not a manager review. Stale
+    // requests refetch that state without changing its reason or actor.
+    if (lead.status === "Completed" || rows[0].manager_acknowledged_at || rows[0].review_close_reason) return loadLeadDetail(connection, leadId);
+    await ensureUnusedScheduleRequest(connection, requestKey);
     await connection.query("UPDATE lead_sales_followup_events SET manager_acknowledged_by_user_id = ?, manager_acknowledged_at = NOW() WHERE id = ? AND manager_acknowledged_at IS NULL", [user.id, eventId]);
-    await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
+    // Only resolve the manager notification carrying this event and schedule
+    // pair. Reading another notification or reviewing a sibling event cannot
+    // clear it.
+    await connection.query(
+      `UPDATE notifications SET is_read = 1, read_at = NOW()
+       WHERE reference_id = ? AND type = 'lead_schedule_review' AND is_read = 0 AND link LIKE ?`,
+      [leadId, `%reviewScheduleId=${eventId}&scheduleId=${rows[0].schedule_id}%`]
+    );
     return loadLeadDetail(connection, leadId);
   });
 };
@@ -1332,7 +1614,7 @@ const listSalesSchedules = async (query, user) => {
   const sortBy = query.sortBy || "date"; const direction = query.sortDirection || "asc";
   if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(direction)) throw new policy.LeadError("Schedule sorting is invalid.");
   const now = getKolkataClock(); const tomorrow = new Date(`${now.date}T00:00:00Z`); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1); const tomorrowDate = tomorrow.toISOString().slice(0, 10);
-  const filters = ["s.status = 'pending'", "l.status IN ('Pending','Follow-up')"]; const params = [];
+  const filters = ["s.status = 'pending'", "l.status IN ('Pending','Follow-up')", "(s.assignment_id IS NULL OR (a.ended_at IS NULL AND a.assignment_type = 'sales'))"]; const params = [];
   if (user.role === "employee") { filters.push("s.assignment_id IN (SELECT a.id FROM lead_assignments a WHERE a.user_id = ? AND a.assignment_type = 'sales' AND a.ended_at IS NULL)"); params.push(user.id); }
   if (user.role === "manager" && query.employeeId && query.employeeId !== "all") { filters.push("a.user_id = ?"); params.push(policy.validateId(query.employeeId, "Employee id")); }
   if (leadType !== "all") { filters.push("l.lead_type = ?"); params.push(leadType); }
@@ -1340,20 +1622,20 @@ const listSalesSchedules = async (query, user) => {
   if (bucket === "today") { filters.push("s.scheduled_date = ?"); params.push(now.date); }
   if (bucket === "tomorrow") { filters.push("s.scheduled_date = ?"); params.push(tomorrowDate); }
   if (bucket === "overdue") { filters.push("(s.scheduled_date < ? OR (s.scheduled_date = ? AND s.scheduled_time IS NOT NULL AND s.scheduled_time < ?))"); params.push(now.date, now.date, `${now.time}:00`); }
-  if (bucket === "upcoming") { filters.push("s.scheduled_date > ?"); params.push(tomorrowDate); }
+  if (bucket === "upcoming") { filters.push("s.scheduled_date >= ?"); params.push(tomorrowDate); }
   const where = `WHERE ${filters.join(" AND ")}`;
   const [countRows] = await db.promise().query(`SELECT COUNT(*) AS total FROM lead_sales_followups s INNER JOIN leads l ON l.id = s.lead_id LEFT JOIN lead_assignments a ON a.id = s.assignment_id LEFT JOIN users employee ON employee.id = a.user_id ${where}`, params);
   const [rows] = await db.promise().query(
     `SELECT s.id, s.lead_id, s.assignment_id, s.action, s.scheduled_date, s.scheduled_time, s.note, s.version,
-       l.customer_name, l.customer_phone, l.customer_alternate_phone, l.lead_type, employee.full_name AS employee_name,
-       (SELECT COUNT(*) FROM lead_sales_followup_events e WHERE e.schedule_id = s.id AND e.manager_acknowledged_at IS NULL AND e.review_close_reason IS NULL AND l.status <> 'Completed' AND e.event_type IN ('created','changed','outcome')) AS pending_review_count,
+       l.customer_name, l.customer_phone, l.customer_alternate_phone, l.lead_type, COALESCE(employee.full_name, (SELECT owner.full_name FROM users owner WHERE owner.id = l.created_by_user_id)) AS employee_name,
+       (SELECT COUNT(*) FROM lead_sales_followup_events e WHERE e.schedule_id = s.id AND ${scheduleReviewEventPredicate("e", "l")}) AS pending_review_count,
        (SELECT COUNT(*) FROM notifications n WHERE n.user_id = ? AND n.reference_id = l.id AND n.is_read = 0 AND n.type IN ('lead_schedule_changed','lead_schedule_cancelled') AND n.link LIKE CONCAT('%scheduleId=', s.id, '%')) AS unread_change_count
      FROM lead_sales_followups s INNER JOIN leads l ON l.id = s.lead_id LEFT JOIN lead_assignments a ON a.id = s.assignment_id LEFT JOIN users employee ON employee.id = a.user_id
      ${where} ORDER BY ${sortColumns[sortBy]} IS NULL ASC, ${sortColumns[sortBy]} ${direction.toUpperCase()}, s.scheduled_time ${direction.toUpperCase()}, s.id DESC LIMIT ? OFFSET ?`, [user.id, ...params, pageSize, (page - 1) * pageSize]
   );
   const allForPage = rows.length ? await loadLeadSchedules(db.promise(), [...new Set(rows.map((row) => Number(row.lead_id)))]) : [];
   const scheduleMap = new Map(allForPage.map((item) => [item.id, item]));
-  return { schedules: rows.map((row) => ({ ...scheduleMap.get(Number(row.id)), id: Number(row.id), leadId: Number(row.lead_id), assignmentId: Number(row.assignment_id), action: row.action, date: String(row.scheduled_date).slice(0, 10), time: row.scheduled_time ? String(row.scheduled_time).slice(0, 5) : null, note: row.note || "", version: Number(row.version), customerName: row.customer_name, phone: row.customer_phone, leadType: row.lead_type || "Not specified", employeeName: row.employee_name || "Unassigned", pendingReviewCount: Number(row.pending_review_count), unreadChangeCount: Number(row.unread_change_count) })), total: Number(countRows[0]?.total || 0), page, pageSize };
+  return { schedules: rows.map((row) => ({ ...scheduleMap.get(Number(row.id)), id: Number(row.id), leadId: Number(row.lead_id), assignmentId: row.assignment_id == null ? null : Number(row.assignment_id), action: row.action, date: String(row.scheduled_date).slice(0, 10), time: row.scheduled_time ? String(row.scheduled_time).slice(0, 5) : null, note: row.note || "", version: Number(row.version), customerName: row.customer_name, phone: row.customer_phone, leadType: row.lead_type || "Not specified", employeeName: row.employee_name || "Unassigned", pendingReviewCount: Number(row.pending_review_count), unreadChangeCount: Number(row.unread_change_count) })), total: Number(countRows[0]?.total || 0), page, pageSize };
 };
 const getLeadSchedules = async (leadIdValue, user, assignmentIdValue = null) => {
   const leadId = policy.validateId(leadIdValue);
@@ -1368,10 +1650,10 @@ const getLeadSchedules = async (leadIdValue, user, assignmentIdValue = null) => 
 };
 
 module.exports = {
-  createLead, listLeads, getLead, listLeadExecutionAssignments, listMyLeads, listMyAssignmentHistory, listMyAssignmentHistoryForExport, getMyAssignmentHistory, submitEmployeeUpdate, reviewEmployeeUpdate, setManagerLeadStatus, getSalesAssignees, getLeadAssignees,
+  createLead, listLeads, getLead, listLeadExecutionAssignments, listMyLeads, listMyAssignmentHistory, listMyAssignmentHistoryForExport, getMyAssignmentHistory, submitEmployeeUpdate, reviewEmployeeUpdate, setManagerLeadStatus, getSalesAssignees, getLeadAssignees, getLeadSourceMembers,
   getExecutionAssignees, getLeadAssigneeName, updateBusinessDetails, assignSalesLead, returnFinalToSales,
-  startOrReassignExecution,
-  reviewExecutionAssignment, reassignExecutionAssignment, endExecutionAssignment,
-  completeLead, addManagerRemark, deleteLead,
+  assignExecution,
+  reviewExecutionAssignment,
+  completeLead, deleteLead,
   listSalesSchedules, getLeadSchedules, scheduleLeadFollowup, completeSalesFollowup, cancelSalesFollowup, acknowledgeSalesFollowupEvent,
 };

@@ -1,0 +1,137 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const policy = require("../src/services/leadPolicy");
+const { leadStatusLabel, contactActionLabel } = require("../src/services/leadPresentation");
+const dbPath = require.resolve("../src/config/db");
+const servicePath = require.resolve("../src/services/leadService");
+const manager = { id: 1, role: "manager", full_name: "Manager" };
+const input = { customerName: "Customer", phone: "9876543210", address: "Address", leadType: "Residential", leadDate: policy.todayInKolkata(), initialRemark: "Keep Follow-up in this user text." };
+
+function fixture({ assigned = false, failSchedule = false, duplicate = false, legacy = null, pending = [], sourceMember = null } = {}) {
+  const calls = [];
+  let committed = false; let rolledBack = false;
+  const row = { id: 25, status: assigned ? "Follow-up" : "Pending", lead_date: input.leadDate, created_by_user_id: 1, creator_name: "Manager", next_follow_up_date: legacy, effective_next_follow_up_date: null, assigned_to_user_id: assigned ? 2 : null };
+  const query = async (sql, params = []) => {
+    calls.push({ sql, params });
+    if (sql.includes("FROM leads WHERE created_by_user_id")) return [duplicate ? [{ id: 25 }] : []];
+    if (sql.includes("SELECT id, name FROM departments")) return [[{ id: 3, name: "Sales" }]];
+    if (sql.includes("WHERE u.id = ? AND u.role = 'employee'")) return [[{ id: 2, full_name: "Sales", department_id: 3 }]];
+    if (sql.includes("SELECT u.id FROM users u WHERE u.id = ?")) return [sourceMember ? [{ id: sourceMember.id }] : []];
+    if (sql.includes("SELECT l.*")) return [[row]];
+    if (sql.startsWith("SELECT role FROM users")) return [[{ role: "employee" }]];
+    if (sql.includes("FROM lead_sales_followups WHERE lead_id") && sql.includes("FOR UPDATE")) return [pending];
+    if (sql.startsWith("INSERT INTO lead_sales_followups")) {
+      if (failSchedule) throw new Error("Schedule storage failed");
+      return [{ insertId: 8 }];
+    }
+    if (sql.startsWith("INSERT INTO leads")) return [{ insertId: 25 }];
+    if (sql.includes("INSERT INTO lead_assignments")) return [{ insertId: 7 }];
+    if (/^\s*SELECT/.test(sql)) return [[]];
+    return [{ affectedRows: 1, insertId: 10 }];
+  };
+  const connection = { query, beginTransaction: async () => {}, commit: async () => { committed = true; }, rollback: async () => { rolledBack = true; }, release() {} };
+  require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { promise: () => ({ getConnection: async () => connection, query }) } };
+  delete require.cache[servicePath];
+  return { service: require(servicePath), calls, row, committed: () => committed, rolledBack: () => rolledBack };
+}
+
+test("creation without first contact inserts no appointment and never writes a legacy date", async () => {
+  const f = fixture();
+  const lead = await f.service.createLead(input, manager, "create_none_123");
+  assert.equal(lead.status, "Pending");
+  assert.equal(f.calls.some((c) => c.sql.startsWith("INSERT INTO lead_sales_followups")), false);
+  assert.equal(f.calls.find((c) => c.sql.startsWith("INSERT INTO leads")).params[18], null);
+  assert.equal(f.committed(), true);
+});
+
+test("Team Member source attribution does not assign the lead or alter its status", async () => {
+  const f = fixture({ sourceMember: { id: 99 } });
+  const lead = await f.service.createLead({ ...input, source: "Team Member", sourceTeamMemberId: 99 }, manager, "create_team_source_123");
+  const leadInsert = f.calls.find((call) => call.sql.startsWith("INSERT INTO leads"));
+  assert.equal(leadInsert.params[4], "Team Member");
+  assert.equal(leadInsert.params[6], 99, "source keeps the selected team member user ID");
+  assert.equal(leadInsert.params[19], "Pending", "source attribution does not change lead status");
+  assert.equal(f.calls.some((call) => call.sql.includes("INSERT INTO lead_assignments")), false, "source attribution does not create an assignment");
+  assert.equal(lead.status, "Pending");
+});
+
+for (const assigned of [false, true]) test(`first contact creation is atomic and ${assigned ? "assignment" : "manager"} owned`, async () => {
+  const f = fixture({ assigned });
+  const lead = await f.service.createLead({ ...input, assignedToId: assigned ? 2 : null, firstContact: { action: "visit", date: "2099-01-02", note: "Initial contact" } }, manager, "create_contact_123");
+  const schedule = f.calls.find((c) => c.sql.startsWith("INSERT INTO lead_sales_followups"));
+  assert.deepEqual(schedule.params, [25, assigned ? 7 : null, "visit", "2099-01-02", null, "Initial contact", 1, 1]);
+  assert.equal(lead.status, assigned ? "Follow-up" : "Pending", "scheduling does not create another lifecycle stage");
+  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO lead_assignments")).length, assigned ? 1 : 0);
+  const event = f.calls.find((c) => c.sql.includes("INSERT INTO lead_sales_followup_events"));
+  assert.equal(event.params[1], 25);
+  assert.equal(event.params[13], 1, "manager schedule events are acknowledged without work-review changes");
+  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO notifications")).length, assigned ? 2 : 0);
+  assert.equal(f.committed(), true);
+});
+
+test("a failed initial schedule rolls back the lead and optional assignment", async () => {
+  const f = fixture({ assigned: true, failSchedule: true });
+  await assert.rejects(f.service.createLead({ ...input, assignedToId: 2, firstContact: { action: "call", date: "2099-01-02" } }, manager, "create_fail_123"), /Schedule storage failed/);
+  assert.equal(f.rolledBack(), true);
+  assert.equal(f.committed(), false);
+});
+
+test("repeating a creation key rejects before writing a lead or appointment", async () => {
+  const f = fixture({ duplicate: true });
+  await assert.rejects(f.service.createLead({ ...input, firstContact: { action: "call", date: "2099-01-02" } }, manager, "create_duplicate_123"), { code: "DUPLICATE_REQUEST" });
+  assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO")), false);
+});
+
+test("initial contact validation uses the existing Kolkata rules and explicit actions", async () => {
+  const f = fixture();
+  for (const firstContact of [{ action: "follow-up", date: "2099-01-02" }, { action: "call", date: "2020-01-01" }, { action: "visit", date: "2099-02-30" }, { action: "call", date: "2099-01-02", time: "25:01" }]) {
+    await assert.rejects(f.service.createLead({ ...input, firstContact }, manager, "invalid_contact_123"), { code: "LEAD_INVALID" });
+  }
+  assert.equal(f.calls.length, 0);
+  assert.throws(() => policy.validateCreateLead({ ...input, nextFollowUp: "2099-01-02" }), { code: "LEGACY_SCHEDULING_DISABLED" });
+  assert.equal(policy.validateCreateLead({ ...input, nextFollowUp: null }).firstContact, null);
+});
+
+test("a later Sales assignment transfers the same pending schedule rather than inserting one", async () => {
+  const f = fixture({ pending: [{ id: 8, assignment_id: null, action: "visit", scheduled_date: "2099-01-02", scheduled_time: null, note: "Keep me" }] });
+  await f.service.assignSalesLead(25, { assigneeId: 2, scheduleDisposition: "transfer" }, manager, "transfer_schedule_123");
+  assert.deepEqual(f.calls.find((c) => c.sql.startsWith("UPDATE lead_sales_followups SET assignment_id")).params, [7, 1, 8]);
+  assert.equal(f.calls.some((c) => c.sql.startsWith("INSERT INTO lead_sales_followups")), false);
+  assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO lead_sales_followup_events")), true);
+  assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO notifications")), true);
+});
+
+test("Tomorrow has its own bucket and is included in Upcoming; All schedules is pending-only", async () => {
+  const tomorrow = fixture();
+  await tomorrow.service.listSalesSchedules({ bucket: "tomorrow" }, manager);
+  assert.match(tomorrow.calls[0].sql, /s\.scheduled_date = \?/);
+  assert.match(tomorrow.calls[0].params[0], /^\d{4}-\d{2}-\d{2}$/);
+  const f = fixture();
+  await f.service.listSalesSchedules({ bucket: "upcoming" }, manager);
+  assert.match(f.calls[0].sql, /s.scheduled_date >= \?/);
+  assert.match(f.calls[0].sql, /s.status = 'pending'/);
+  assert.doesNotMatch(f.calls[0].sql, /next_follow_up_date/);
+  const all = fixture();
+  await all.service.listSalesSchedules({ bucket: "all" }, manager);
+  assert.doesNotMatch(all.calls[0].sql, /s.scheduled_date [<>=]/);
+  assert.match(all.calls[0].sql, /l.status IN \('Pending','Follow-up'\)/);
+});
+
+test("legacy dates and completed/cancelled history are never used as a scheduling source", async () => {
+  const f = fixture({ legacy: "2020-01-01" });
+  const lead = await f.service.getLead(25, manager);
+  assert.equal(lead.nextFollowUp, null);
+  const sql = f.calls.find((c) => c.sql.includes("effective_next_follow_up_date")).sql;
+  assert.match(sql, /MIN\(active_schedule.scheduled_date\)/);
+  assert.match(sql, /active_schedule.status = 'pending'/);
+  assert.doesNotMatch(sql, /ELSE l.next_follow_up_date/);
+  assert.equal(f.calls.some((c) => c.sql.startsWith("INSERT")), false);
+});
+
+test("status and legacy action labels change presentation without changing contracts or arbitrary text", () => {
+  assert.equal(leadStatusLabel("Follow-up"), "In Sales");
+  assert.equal(contactActionLabel("follow-up"), "Customer contact");
+  assert.equal(leadStatusLabel("Follow-up with customer"), "Follow-up with customer");
+  assert.deepEqual(policy.LEAD_VIEWS.map(leadStatusLabel), ["All", "Pending", "In Sales", "On Hold", "Final", "Working", "Completed", "Cancelled"]);
+  assert.equal(policy.LEAD_STATUSES.includes("Follow-up"), true);
+});

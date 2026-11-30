@@ -10,6 +10,9 @@ client/.env
 client/dist/
 backend/dist/
 
+# Local database exports and repaired import copies
+/backups/*.sql
+
 # Logs
 *.log
 npm-debug.log*

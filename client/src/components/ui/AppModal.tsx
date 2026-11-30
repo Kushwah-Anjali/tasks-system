@@ -75,6 +75,7 @@ export default function AppModal({
     const handleKeyDown = (
       event: KeyboardEvent
     ) => {
+      if (document.querySelector(".swal2-container.swal2-shown")) return;
       if (event.key === "Escape") {
         onCloseRef.current();
         return;
