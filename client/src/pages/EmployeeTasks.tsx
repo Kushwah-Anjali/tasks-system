@@ -1,3 +1,6 @@
+import TableScroll from "../components/ui/TableScroll";
+import TablePagination from "../components/ui/TablePagination";
+import { getCoreRowModel, getFilteredRowModel, getSortedRowModel, getPaginationRowModel, useReactTable, type ColumnDef, type Column } from "@tanstack/react-table";
 import TaskStatusBadge, { ResponseStatusBadge as AssignmentBadge } from "../components/tasks/TaskStatusBadge";
 import {
     useCallback,
@@ -14,7 +17,9 @@ import {
     Trash2,
     X,
     ArrowRightLeft,
-} from "lucide-react";
+    ArrowUpDown,
+    Search,
+} from "../components/ui/icons";
 
 import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayout";
 import ExportExcelButton from "../components/ui/ExportExcelButton";
@@ -43,6 +48,16 @@ import {
 type TaskTab =
     | "assigned"
     | "created";
+
+const taskColumns: ColumnDef<Task>[] = [
+    { accessorKey: "title" },
+    { accessorKey: "created_by_name" },
+    { accessorKey: "assigned_to_name" },
+    { accessorKey: "assigned_date" },
+    { accessorKey: "due_date", sortUndefined: "last" },
+    { accessorKey: "assignment_status" },
+    { accessorKey: "status" },
+];
 
 
 // =====================================
@@ -236,6 +251,17 @@ export default function EmployeeTasks() {
     }, [loadTasks]);
 
 
+    const tasks = activeTab === "assigned" ? assignedTasks : createdTasks;
+    const taskTable = useReactTable({
+        data: tasks,
+        columns: taskColumns,
+        initialState: { sorting: [{ id: "due_date", desc: false }], pagination: { pageIndex: 0, pageSize: 10 } },
+        getCoreRowModel: getCoreRowModel(),
+        getFilteredRowModel: getFilteredRowModel(),
+        getSortedRowModel: getSortedRowModel(),
+        getPaginationRowModel: getPaginationRowModel(),
+    });
+
     if (!user) {
         return null;
     }
@@ -325,11 +351,6 @@ export default function EmployeeTasks() {
         };
 
 
-    const tasks =
-        activeTab ===
-        "assigned"
-            ? assignedTasks
-            : createdTasks;
 
 
     // =====================================
@@ -370,7 +391,7 @@ export default function EmployeeTasks() {
                             "create"
                         )
                     }
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white transition hover:bg-[#1D4ED8]"
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white transition hover:bg-blue-800"
                 >
                     <Plus className="h-4 w-4" />
 
@@ -393,7 +414,7 @@ export default function EmployeeTasks() {
 
             {/* Table Container */}
 
-            <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white">
+            <div className="app-glass overflow-hidden rounded-2xl border border-[#E2E8F0] ">
 
                 {/* Tabs */}
 
@@ -405,9 +426,7 @@ export default function EmployeeTasks() {
                             "assigned"
                         }
                         onClick={() =>
-                            setActiveTab(
-                                "assigned"
-                            )
+                            (taskTable.resetPageIndex(), setActiveTab("assigned"))
                         }
                     >
                         Assigned to Me{" "}
@@ -425,9 +444,7 @@ export default function EmployeeTasks() {
                             "created"
                         }
                         onClick={() =>
-                            setActiveTab(
-                                "created"
-                            )
+                            (taskTable.resetPageIndex(), setActiveTab("created"))
                         }
                     >
                         Created by Me{" "}
@@ -440,8 +457,14 @@ export default function EmployeeTasks() {
 
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
-                    <ExportExcelButton endpoint="/tasks/my/export" params={{ tab: activeTab }} disabled={isLoading || tasks.length === 0} />
+                <div className="app-glass flex flex-wrap items-center gap-3 rounded-xl border border-slate-200  p-3">
+                    <label className="min-w-0 flex-1 text-sm font-semibold text-slate-700">Search tasks
+                        <span className="relative mt-1 block"><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate-500" aria-hidden="true" /><input type="search" value={taskTable.getState().globalFilter || ""} onChange={(event) => taskTable.setGlobalFilter(event.target.value)} placeholder="Task or team member" className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-10 pr-3 font-normal" /></span>
+                    </label>
+                    <label className="text-sm font-semibold text-slate-700">Status
+                        <select value={String(taskTable.getColumn("status")?.getFilterValue() || "")} onChange={(event) => taskTable.getColumn("status")?.setFilterValue(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal"><option value="">All statuses</option>{["assigned", "in_progress", "submitted", "under_review", "changes_required", "completed"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
+                    </label>
+                    <ExportExcelButton endpoint="/tasks/my/export" params={{ tab: activeTab }} label="Export all tasks" description="Export all tasks in the selected assignment tab. Search and status filters apply only to this table." disabled={isLoading || tasks.length === 0} />
                 </div>
 
 
@@ -457,7 +480,7 @@ export default function EmployeeTasks() {
                         Loading tasks...
                     </div>
 
-                ) : tasks.length === 0 ? (
+                ) : taskTable.getFilteredRowModel().rows.length === 0 ? (
 
                     <div className="p-12 text-center text-sm text-[#64748B]">
                         No tasks found.
@@ -465,7 +488,7 @@ export default function EmployeeTasks() {
 
                 ) : (
 
-                    <div className="overflow-x-auto">
+                    <TableScroll label="Employee Tasks" className="">
 
                         <table className="app-table app-action-table w-full min-w-[1000px] text-left">
 
@@ -475,30 +498,30 @@ export default function EmployeeTasks() {
 
                                 <tr>
 
-                                    <Th>
+                                    <Th column={taskTable.getColumn("title")}>
                                         Task
                                     </Th>
 
-                                    <Th>
+                                    <Th column={taskTable.getColumn(activeTab === "assigned" ? "created_by_name" : "assigned_to_name")}>
                                         {activeTab ===
                                         "assigned"
                                             ? "Assigned By"
                                             : "Assigned To"}
                                     </Th>
 
-                                    <Th>
+                                    <Th column={taskTable.getColumn("assigned_date")}>
                                         Assigned
                                     </Th>
 
-                                    <Th>
+                                    <Th column={taskTable.getColumn("due_date")}>
                                         Due
                                     </Th>
 
-                                    <Th>
+                                    <Th column={taskTable.getColumn("assignment_status")}>
                                         Acceptance
                                     </Th>
 
-                                    <Th>
+                                    <Th column={taskTable.getColumn("status")}>
                                         Status
                                     </Th>
 
@@ -519,7 +542,7 @@ export default function EmployeeTasks() {
 
                             <tbody>
 
-                                {tasks.map(
+                                {taskTable.getRowModel().rows.map((row) => row.original).map(
                                     (
                                         task
                                     ) => {
@@ -885,8 +908,10 @@ export default function EmployeeTasks() {
 
                         </table>
 
-                    </div>
+                    </TableScroll>
                 )}
+
+                {!isLoading && <TablePagination table={taskTable} itemLabel="tasks" />}
 
             </div>
 
@@ -958,14 +983,14 @@ function Tab({
 
 function Th({
     children,
+    column,
 }: {
     children: ReactNode;
+    column?: Column<Task>;
 }) {
     return (
-        <th className="whitespace-nowrap px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-            {
-                children
-            }
+        <th scope="col" aria-sort={column?.getIsSorted() === "asc" ? "ascending" : column?.getIsSorted() === "desc" ? "descending" : "none"} className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-slate-600">
+            {column ? <button type="button" onClick={column.getToggleSortingHandler()} className="inline-flex items-center gap-2 text-left">{children}<ArrowUpDown className="h-4 w-4" aria-hidden="true" /></button> : children}
         </th>
     );
 }

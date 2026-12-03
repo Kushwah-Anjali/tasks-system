@@ -9,7 +9,7 @@ const loadServiceWithDb = (query) => {
   let rolledBack = false;
   const connection = {
     async beginTransaction() {}, async commit() {}, async rollback() { rolledBack = true; }, release() {},
-    async query(sql, params) { calls.push({ sql, params }); return [await query(sql, params)]; },
+    async query(sql, params) { if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: 4 }]]; if (sql.includes("FROM lead_mobile_mutex")) return [[{ id: 1 }]]; calls.push({ sql, params }); return [await query(sql, params)]; },
   };
   require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { promise: () => ({ getConnection: async () => connection, query: async (sql, params) => [await query(sql, params)] }) } };
   delete require.cache[servicePath];
@@ -289,6 +289,110 @@ test("employee update submission is current-assignment scoped and does not updat
 test("employees cannot edit CP/SM through the service", async () => {
   const { service } = loadServiceWithDb(async () => { throw new Error("Employee must be rejected before database access"); });
   await assert.rejects(service.updateBusinessDetails("5", { channelPartner: "Changed" }, { id: 42, role: "employee" }, "request_123"), { code: "FORBIDDEN" });
+});
+
+test("saving a daily progress remark adds activity without changing submission or assignment state", async () => {
+  const leadRow = { id: 5, customer_name: "Customer", customer_phone: "9876543210", address: "Address", source: null, initial_department_name: "Operations", current_department_name: "Operations", department_id: 4, current_department_id: 4, lead_date: "2026-01-01", status: "Working", initial_remark: "Initial", latest_remark: "Submitted remark", next_follow_up_date: null, created_at: new Date(), created_by_user_id: 1, creator_name: "Manager", needs_creator_review: 0, review_kind: null, version: 2 };
+  const assignment = { id: 7, lead_id: 5, user_id: 42, department_id: 4, assignment_type: "execution", work_status: "assigned", employee_name: "Employee", department_name: "Operations", instruction: "Install equipment", latest_update: "Submitted remark", submitted_at: new Date(Date.now() - 1000), started_at: new Date(Date.now() - 86400000), ended_at: null };
+  const calls = [];
+  const { service } = loadServiceWithDb(async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ ...leadRow }];
+    if (sql.includes("SELECT a.*") && sql.includes("WHERE a.id = ? AND a.lead_id = ?")) return [{ ...assignment }];
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key")) return [];
+    if (sql.startsWith("INSERT INTO lead_activities")) return { insertId: 19 };
+    if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ ...leadRow }];
+    if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [{ ...assignment, assigned_by_name: "Manager" }];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities a")) return [{ id: 19, actor_user_id: 42, actor_name: "Employee", event_type: "employee_progress_remark", message: "Waiting for the survey", metadata: JSON.stringify({ assignmentId: 7 }), created_at: new Date() }];
+    if (sql.includes("FROM lead_sales_followups s")) return [];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const result = await service.saveEmployeeProgressRemark("5", { remark: " Waiting for the survey " }, { id: 42, role: "employee" }, "7", "progress_remark_123");
+  assert.equal(result.status, "Working");
+  assert.equal(result.assignments[0].workStatus, "assigned");
+  assert.equal(result.assignments[0].latestUpdate, "Submitted remark");
+  assert.equal(result.activities[0].type, "employee_progress_remark");
+  assert.equal(result.activities[0].text, "Waiting for the survey");
+  assert.equal(calls.filter(({ sql }) => sql.startsWith("UPDATE leads") || sql.startsWith("UPDATE lead_assignments")).length, 0);
+  assert.equal(calls.filter(({ sql }) => sql.startsWith("INSERT INTO lead_activities")).length, 1);
+});
+
+test("the assigned Sales employee selects a method with old/new activity and schedule history", async () => {
+  const leadRow = { id: 5, customer_name: "Customer", customer_phone: "9876543210", address: "Address", source: null, lead_type: "Residential", initial_department_name: "Sales", current_department_name: "Sales", department_id: 3, current_department_id: 3, lead_date: "2026-01-01", status: "Follow-up", initial_remark: "Initial", latest_remark: "Initial", next_follow_up_date: null, created_at: new Date(), created_by_user_id: 1, creator_name: "Manager", needs_creator_review: 0, review_kind: null, version: 2 };
+  const assignment = { id: 7, lead_id: 5, user_id: 42, department_id: 3, assignment_type: "sales", work_status: "assigned", employee_name: "Employee", employee_email: "employee@example.test", department_name: "Sales", assigned_by_name: "Manager", started_at: new Date(Date.now() - 86400000), ended_at: null };
+  const schedule = { id: 8, lead_id: 5, assignment_id: 7, action: null, scheduled_date: "2099-01-02", scheduled_time: null, note: null, status: "pending", version: 2, created_by_name: "Manager", updated_by_name: "Manager", pending_review_count: 1 };
+  const calls = [];
+  const { service } = loadServiceWithDb(async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ ...leadRow }];
+    if (sql.startsWith("SELECT u.id, u.full_name, e.department_id")) return [{ id: 42, full_name: "Employee", department_id: 3, department_name: "Sales" }];
+    if (sql.includes("SELECT a.*") && sql.includes("WHERE a.id = ? AND a.lead_id = ?")) return [{ ...assignment }];
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key") || sql.includes("SELECT id FROM lead_sales_followup_events WHERE request_key")) return [];
+    if (sql.startsWith("SELECT * FROM lead_sales_followups WHERE id = ?")) return [{ ...schedule }];
+    if (sql.startsWith("UPDATE lead_sales_followups SET action =")) { schedule.action = params[0]; schedule.version++; return { affectedRows: 1 }; }
+    if (sql.includes("INSERT INTO lead_sales_followup_events")) return { insertId: 90 };
+    if (sql.startsWith("INSERT INTO lead_activities")) return { insertId: 91 };
+    if (sql.startsWith("UPDATE leads SET version = version + 1")) return { affectedRows: 1 };
+    if (sql.includes("SELECT role FROM users")) return [{ role: "manager" }];
+    if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ ...leadRow }];
+    if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [{ ...assignment }];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities a")) return [{ id: 91, actor_user_id: 42, actor_name: "Employee", event_type: "schedule_method_changed", message: "Communication method changed from Not selected to Visit.", metadata: JSON.stringify({ assignmentId: 7, scheduleId: 8, oldValue: null, newValue: "visit" }), created_at: new Date() }];
+    if (sql.includes("FROM lead_sales_followups s")) return [{ ...schedule, assigned_user_id: 42, employee_name: "Employee" }];
+    if (sql.includes("FROM lead_sales_followup_events e")) return [{ id: 90, schedule_id: 8, actor_user_id: 42, actor_name: "Employee", event_type: "changed", previous_date: "2099-01-02", previous_action: "undecided", new_date: "2099-01-02", action: "visit", created_at: new Date() }];
+    if (sql.startsWith("INSERT INTO notifications")) return { insertId: 1 };
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  const result = await service.selectScheduleMethod("5", 8, { action: "visit", expectedVersion: 2 }, { id: 42, role: "employee", full_name: "Employee" }, "7", "schedule_method_123");
+  assert.equal(result.schedules[0].action, "visit");
+  assert.equal(schedule.scheduled_date, "2099-01-02");
+  const methodEvent = calls.find(({ sql }) => sql.includes("INSERT INTO lead_sales_followup_events"));
+  assert.equal(methodEvent.params[7], "undecided");
+  assert.equal(methodEvent.params[10], "visit");
+  const activity = calls.find(({ sql }) => sql.startsWith("INSERT INTO lead_activities"));
+  assert.equal(activity.params[2], "schedule_method_changed");
+  assert.match(activity.params[3], /Not selected to Visit/);
+  assert.equal(calls.some(({ sql }) => sql.includes("UPDATE leads SET status")), false);
+});
+
+test("Sales schedule completion succeeds with the current version and rejects stale versions", async () => {
+  const leadRow = { id: 5, customer_name: "Customer", customer_phone: "9876543210", address: "Address", source: null, lead_type: "Residential", initial_department_name: "Sales", current_department_name: "Sales", department_id: 3, current_department_id: 3, lead_date: "2026-01-01", status: "Follow-up", initial_remark: "Initial", latest_remark: "Initial", next_follow_up_date: null, created_at: new Date(), created_by_user_id: 1, creator_name: "Manager", needs_creator_review: 0, review_kind: null, version: 2 };
+  const assignment = { id: 7, lead_id: 5, user_id: 42, department_id: 3, assignment_type: "sales", work_status: "assigned", employee_name: "Employee", employee_email: "employee@example.test", department_name: "Sales", assigned_by_name: "Manager", started_at: new Date(Date.now() - 86400000), ended_at: null };
+  const schedule = { id: 8, lead_id: 5, assignment_id: 7, action: "visit", scheduled_date: "2099-01-02", scheduled_time: null, note: null, status: "pending", version: 3, created_by_name: "Manager", updated_by_name: "Manager", pending_review_count: 0 };
+  const calls = [];
+  const { service } = loadServiceWithDb(async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.includes("SELECT l.*") && sql.includes("FOR UPDATE")) return [{ ...leadRow }];
+    if (sql.startsWith("SELECT u.id, u.full_name, e.department_id")) return [{ id: 42, full_name: "Employee", department_id: 3, department_name: "Sales" }];
+    if (sql.includes("SELECT a.*") && sql.includes("WHERE a.id = ? AND a.lead_id = ?")) return [{ ...assignment }];
+    if (sql.includes("SELECT id FROM lead_activities WHERE request_key") || sql.includes("SELECT id FROM lead_sales_followup_events WHERE request_key")) return [];
+    if (sql.startsWith("SELECT * FROM lead_sales_followups WHERE id = ?")) return [{ ...schedule }];
+    if (sql.startsWith("UPDATE lead_sales_followups SET status = 'completed'")) { schedule.status = "completed"; schedule.version++; return { affectedRows: 1 }; }
+    if (sql.includes("INSERT INTO lead_sales_followup_events")) return { insertId: 92 };
+    if (sql.startsWith("INSERT INTO notifications")) return { insertId: 93 };
+    if (sql.startsWith("UPDATE leads SET version = version + 1")) return { affectedRows: 1 };
+    if (sql.includes("SELECT role FROM users")) return [{ role: "employee" }];
+    if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ ...leadRow }];
+    if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [{ ...assignment }];
+    if (sql.includes("FROM lead_assignment_events e")) return [];
+    if (sql.includes("FROM lead_activities a")) return [];
+    if (sql.includes("FROM lead_sales_followups s")) return [{ ...schedule, assigned_user_id: 42, employee_name: "Employee" }];
+    if (sql.includes("FROM lead_sales_followup_events e")) return [{ id: 92, schedule_id: 8, actor_user_id: 42, actor_name: "Employee", event_type: "outcome", new_date: "2099-01-02", action: "visit", outcome: "Customer confirmed", created_at: new Date() }];
+    throw new Error(`Unexpected query ${sql}`);
+  });
+
+  await assert.rejects(
+    service.completeSalesFollowup("5", 8, { outcome: "Customer confirmed", expectedVersion: 2 }, { id: 42, role: "employee", full_name: "Employee" }, "7", "schedule_outcome_stale"),
+    { code: "STALE_SCHEDULE" },
+  );
+  assert.equal(schedule.status, "pending", "stale completion does not change the schedule");
+  assert.equal(calls.some(({ sql }) => sql.startsWith("UPDATE lead_sales_followups SET status = 'completed'")), false);
+
+  const result = await service.completeSalesFollowup("5", 8, { outcome: "Customer confirmed", expectedVersion: 3 }, { id: 42, role: "employee", full_name: "Employee" }, "7", "schedule_outcome_current");
+  assert.equal(schedule.status, "completed");
+  assert.equal(result.schedules[0].status, "completed");
+  assert.equal(calls.filter(({ sql }) => sql.startsWith("UPDATE lead_sales_followups SET status = 'completed'")).length, 1);
 });
 
 test("employee history is scoped to an owned ended assignment and returns only its remarks and manager feedback", async () => {

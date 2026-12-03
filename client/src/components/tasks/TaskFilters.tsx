@@ -2,7 +2,7 @@ import {
     ChevronDown,
     X,
     Search,
-} from "lucide-react";
+} from "../ui/icons";
 import type { ReactNode } from "react";
 
 import type { TaskAssignee } from "../../types/task";
@@ -43,7 +43,7 @@ export default function TaskFilters({
     const hasActiveFilters = Boolean(search.trim() || priority !== "all" || assignedTo !== "");
 
     return (
-        <div className="app-filter-panel flex flex-col gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="app-glass app-filter-panel flex flex-col gap-3 rounded-2xl border border-[#E2E8F0]  p-4  sm:flex-row sm:flex-wrap sm:items-center">
             <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
                 <Search
                     className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
@@ -126,7 +126,7 @@ export default function TaskFilters({
                 type="button"
                 onClick={onClearFilters}
                 disabled={!hasActiveFilters}
-                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm font-medium text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                className="app-glass flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0]  px-3 text-sm font-medium text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
             >
                 <X className="h-4 w-4" aria-hidden="true" />
                 Clear Filters

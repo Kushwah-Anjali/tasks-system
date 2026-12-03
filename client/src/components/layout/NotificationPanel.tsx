@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, X } from "lucide-react";
+import { Bell, X } from "../ui/icons";
 import type { AppNotification } from "../../types/notification";
 import NotificationSoundControl from "./NotificationSoundControl";
 
@@ -96,7 +96,7 @@ export default function NotificationPanel({
         aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-controls="notification-panel"
+        aria-controls="notification-panel" title={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
       >
         <Bell className="h-[18px] w-[18px]" />
         {unreadCount > 0 ? (
@@ -129,7 +129,7 @@ export default function NotificationPanel({
                     Mark all read
                   </button>
                 ) : null}
-                <button ref={closeRef} type="button" onClick={() => { setOpen(false); triggerRef.current?.focus(); }} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9]" aria-label="Close notifications">
+                <button ref={closeRef} type="button" onClick={() => { setOpen(false); triggerRef.current?.focus(); }} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9]" aria-label="Close notifications" title="Close notifications">
                   <X className="h-5 w-5" />
                 </button>
               </div>
@@ -165,7 +165,7 @@ export default function NotificationPanel({
                         onClick={() => void handleNotificationClick(notification)}
                         className={`mb-1 flex min-h-11 w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors last:mb-0 hover:bg-[#F8FAFC] ${notification.is_read === 0 ? "bg-blue-50/60" : "bg-white"}`}
                       >
-                        <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${notification.is_read === 0 ? "bg-[#2563EB]" : "bg-transparent"}`} />
+                        <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${notification.is_read === 0 ? "bg-blue-700" : "bg-transparent"}`} />
                         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                           <span className={`block text-sm text-[#0F172A] ${notification.is_read === 0 ? "font-semibold" : "font-medium"}`}>{copy.title}</span>
                           {copy.message ? <span className="mt-1 block text-xs leading-5 text-[#64748B] [overflow-wrap:anywhere]">{copy.message}</span> : null}

@@ -94,3 +94,21 @@ Until the migration is applied, the updated backend is not ready for database-ba
 ```powershell
 Get-Content backend/migrations/20261130_lead_source_details.sql | mysql --host=$env:DB_HOST --user=$env:DB_USER --password $env:DB_NAME
 ```
+
+## Single active Sales assignment
+
+`20261202_single_active_sales_assignment.sql` adds a generated key and unique index that permit at most one active (`ended_at IS NULL`) Sales assignment per lead. It does not update, delete, or backfill assignment history. The backend also serializes assignment attempts by locking the lead row and validates the previous Sales assignment's approval and closure.
+
+Before applying the migration, inspect for existing duplicate active Sales assignments:
+
+```sql
+SELECT lead_id, COUNT(*) AS active_sales_assignments
+FROM lead_assignments
+WHERE assignment_type = 'sales' AND ended_at IS NULL
+GROUP BY lead_id
+HAVING COUNT(*) > 1;
+```
+
+The migration will fail if such duplicates exist. Review and reconcile any results through the appropriate business process before applying it; do not delete or rewrite assignment history to make the index succeed. After verifying and backing up the intended database, apply the migration before deploying the updated backend. The application does not run it automatically.
+
+`20261202_lead_schedule_method_selection.sql` allows a pending schedule to have no communication method and adds `previous_action` to schedule events. Existing Call/Visit values and event history are preserved. Apply it after `20261129_lead_sales_followups.sql` and before deploying this lead workflow. The backend and frontend require the nullable schedule action and event history column; this migration is additive and is never run automatically. Do not run it until the target database is explicitly approved.

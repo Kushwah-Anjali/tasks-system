@@ -15,7 +15,8 @@ const login = async ({ email, password }) => {
             role,
             status,
             is_active,
-            can_manage_attendance
+            can_manage_attendance,
+            (SELECT d.name FROM employees e INNER JOIN departments d ON d.id = e.department_id WHERE e.user_id = users.id LIMIT 1) AS department
          FROM users
          WHERE email = ?
          LIMIT 1`,
@@ -73,6 +74,7 @@ const login = async ({ email, password }) => {
             full_name: user.full_name,
             email: user.email,
             role: user.role,
+            department: user.department || null,
             can_manage_attendance:
                 Number(user.can_manage_attendance) === 1,
         },

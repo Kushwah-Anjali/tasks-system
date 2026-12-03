@@ -30,7 +30,7 @@ const assignmentRounds = ({ startedAt, submittedAt, latestUpdate, workStatus, ev
     } else if (["approved", "rework_requested"].includes(eventType) && openRound) {
       openRound.reviewAt = event.createdAt || null;
       openRound.reviewWaitingDays = calendarDays(openRound.submittedAt, event.createdAt);
-      openRound.reviewOutcome = eventType === "approved" ? "Approved" : "Rework requested";
+      openRound.reviewOutcome = eventType === "approved" ? "Acknowledged" : "Reassigned with instructions";
       openRound.reviewedBy = event.actorName || null;
       openRound.feedback = event.text || "";
       openRound = null;
@@ -54,7 +54,7 @@ const assignmentRounds = ({ startedAt, submittedAt, latestUpdate, workStatus, ev
   const reviewWaitingDays = workStatus === "submitted"
     ? calendarDays(lastRound?.submittedAt || submittedAt, now)
     : lastRound?.reviewWaitingDays ?? null;
-  return { rounds, assignmentElapsedDays, reviewWaitingDays, reviewOutcome: lastRound?.reviewOutcome || (workStatus === "approved" ? "Approved" : null) };
+  return { rounds, assignmentElapsedDays, reviewWaitingDays, reviewOutcome: lastRound?.reviewOutcome || (workStatus === "approved" ? "Acknowledged" : null) };
 };
 
 module.exports = { TIME_ZONE, dateInKolkata, calendarDays, assignmentRounds };

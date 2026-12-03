@@ -8,6 +8,7 @@ export interface AuthUser {
     full_name: string;
     email: string;
     role: UserRole;
+    department?: string | null;
     can_manage_attendance: boolean;
 }
 

@@ -37,19 +37,26 @@ const cleanText = (value, field, { required = false, max = 1000 } = {}) => {
   return trimmed;
 };
 
+const normalizeCustomerPhone = (value) => {
+  if (typeof value !== "string") return value;
+  const digits = value.trim().replace(/[ ()-]/g, "");
+  return /^(?:\+91|0091|91)[6-9][0-9]{9}$/.test(digits) ? digits.slice(-10) : digits;
+};
 const isValidIndianPhone = (value) => typeof value === "string" && /^[6-9][0-9]{9}$/.test(value);
 
 const validateCreateLead = (body) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new LeadError("Lead details are required.");
+  // Older clients may still submit leadDate. Accept it for compatibility, but
+  // never use it to choose a new lead's creation date.
   const allowed = new Set(["customerName", "phone", "alternatePhone", "address", "source", "sourceDetail", "sourceTeamMemberId", "referredBy", "referrerPhone", "channelPartner", "suryamitra", "leadType", "leadDate", "nextFollowUp", "firstContact", "initialRemark", "assignedToId"]);
   if (Object.keys(body).some((key) => !allowed.has(key))) throw new LeadError("Lead details contain unsupported fields.");
   const customerName = cleanText(body.customerName, "Customer name", { required: true, max: 100 });
   if (typeof body.phone !== "string" || !body.phone) throw new LeadError("Customer phone is required.", 400, "LEAD_INVALID", "phone");
-  const phone = body.phone;
+  const phone = normalizeCustomerPhone(body.phone);
   if (!isValidIndianPhone(phone)) throw new LeadError("Enter a valid 10-digit customer mobile number", 400, "LEAD_INVALID", "phone");
   const rawAlternatePhone = body.alternatePhone === undefined || body.alternatePhone === null ? "" : body.alternatePhone;
   if (typeof rawAlternatePhone !== "string") throw new LeadError("Alternate mobile number must be text.", 400, "LEAD_INVALID", "alternatePhone");
-  const alternatePhone = rawAlternatePhone.trim();
+  const alternatePhone = normalizeCustomerPhone(rawAlternatePhone);
   if (alternatePhone && !isValidIndianPhone(alternatePhone)) throw new LeadError("Enter a valid 10-digit alternate mobile number, or leave it blank", 400, "LEAD_INVALID", "alternatePhone");
   if (alternatePhone && alternatePhone === phone) throw new LeadError("Alternate mobile number must differ from the customer phone.", 400, "LEAD_INVALID", "alternatePhone");
   const address = cleanText(body.address, "Address", { required: true, max: 500 });
@@ -88,16 +95,13 @@ const validateCreateLead = (body) => {
   }
   const leadType = body.leadType;
   if (!LEAD_TYPES.includes(leadType)) throw new LeadError("Choose Residential or Commercial for lead type.", 400, "LEAD_INVALID", "leadType");
-  const leadDate = body.leadDate;
-  if (!isCalendarDate(leadDate)) throw new LeadError("Enter a valid lead date.");
-  if (leadDate > todayInKolkata()) throw new LeadError("Lead date cannot be in the future.");
   if (body.nextFollowUp !== undefined && body.nextFollowUp !== null && body.nextFollowUp !== "") throw new LeadError("Use firstContact or the schedule endpoints instead of nextFollowUp.", 400, "LEGACY_SCHEDULING_DISABLED", "nextFollowUp");
   const firstContact = body.firstContact ?? null;
   if (firstContact !== null && (typeof firstContact !== "object" || Array.isArray(firstContact) || Object.keys(firstContact).some((key) => !["action", "date", "time", "note"].includes(key)))) throw new LeadError("First contact contains unsupported fields.");
   const initialRemark = cleanText(body.initialRemark, "Initial remark", { required: true, max: 1000 });
   const assignedToId = body.assignedToId === "" || body.assignedToId === undefined || body.assignedToId === null ? null : Number(body.assignedToId);
   if (assignedToId !== null && (!Number.isSafeInteger(assignedToId) || assignedToId <= 0)) throw new LeadError("Choose a valid Sales employee.");
-  return { customerName, phone, alternatePhone, address, source, sourceDetail: sourceDetail || null, sourceTeamMemberId, referredBy, referrerPhone, channelPartner, suryamitra, leadType, leadDate, firstContact, initialRemark, assignedToId };
+  return { customerName, phone, alternatePhone, address, source, sourceDetail: sourceDetail || null, sourceTeamMemberId, referredBy, referrerPhone, channelPartner, suryamitra, leadType, firstContact, initialRemark, assignedToId };
 };
 
 const validateId = (value, label = "Lead id") => {
@@ -191,7 +195,7 @@ const assertLeadStatus = (value) => {
   return value;
 };
 
-module.exports = {
+module.exports = { normalizeCustomerPhone,
   LEAD_STATUSES, LEAD_SOURCES, LEGACY_LEAD_SOURCES, OTHER_SOURCE_DETAILS, LEAD_TYPES, LEAD_VIEWS, LeadError,
   todayInKolkata, isCalendarDate, cleanText, isValidIndianPhone,
   validateCreateLead, validateId, validateRequestKey, validateFollowUp,

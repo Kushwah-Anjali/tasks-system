@@ -72,7 +72,7 @@ test("local scheduling creation, rollback, transfer, review, ownership, and lega
     const afterRemark = await service.getLead(assigned.id, manager);
     assert.equal(afterRemark.schedules[0].id, assigned.schedules[0].id);
     assert.equal(afterRemark.nextFollowUp, date);
-    await service.completeSalesFollowup(assigned.id, assigned.schedules[0].id, { outcome: "Contact completed" }, sales, assigned.currentAssignmentId, key());
+    await service.completeSalesFollowup(assigned.id, assigned.schedules[0].id, { outcome: "Contact completed", expectedVersion: assigned.schedules[0].version }, sales, assigned.currentAssignmentId, key());
     const historical = await service.getLead(assigned.id, manager);
     assert.equal(historical.nextFollowUp, null);
     assert.equal(historical.schedules.length, 1);

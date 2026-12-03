@@ -1,3 +1,4 @@
+import { useMobileDrawer } from "../../hooks/useMobileDrawer";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { AuthUser } from "../../types/auth";
@@ -9,7 +10,7 @@ import {
   ContactRound,
   Settings,
   X,
-} from "lucide-react";
+} from "../ui/icons";
 
 export interface NavItem {
   label: string;
@@ -34,6 +35,7 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ user, isOpen, onClose }: SidebarProps) {
+  const drawerRef = useMobileDrawer(isOpen, onClose);
   const location = useLocation();
   const visibleNavItems = navItems.filter(
     (item) =>
@@ -42,8 +44,8 @@ export default function Sidebar({ user, isOpen, onClose }: SidebarProps) {
       user.can_manage_attendance === true
   ).filter((item) => !item.managerOnly || user.role === "manager");
   return (
-    <aside
-      className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-[#D5DFEC] bg-white shadow-[3px_0_16px_rgba(30,41,59,0.025)] transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+    <aside ref={drawerRef} id="app-sidebar"
+      className={`app-sidebar fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-[#D5DFEC] bg-white shadow-[3px_0_16px_rgba(30,41,59,0.025)] transition-transform duration-300 ease-in-out lg:translate-x-0 ${
         isOpen ? "translate-x-0" : "-translate-x-full"
       }`}
     >
@@ -55,7 +57,7 @@ export default function Sidebar({ user, isOpen, onClose }: SidebarProps) {
         <button
           onClick={onClose}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] lg:hidden"
-          aria-label="Close sidebar"
+          aria-label="Close sidebar" title="Close sidebar"
         >
           <X className="h-4.5 w-4.5" />
         </button>

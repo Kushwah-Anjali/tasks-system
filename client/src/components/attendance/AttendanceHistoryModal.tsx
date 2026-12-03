@@ -1,3 +1,4 @@
+import TableScroll from "../ui/TableScroll";
 import { useEffect, useState } from "react";
 import {
     CalendarDays,
@@ -6,7 +7,7 @@ import {
     Timer,
     UserRound,
     XCircle,
-} from "lucide-react";
+} from "../ui/icons";
 
 import {
     getEmployeeAttendance,
@@ -81,10 +82,13 @@ export default function AttendanceHistoryModal({
     const [records, setRecords] = useState<AttendanceRecord[]>([]);
     const [summary, setSummary] =
         useState(emptySummary);
-    const [isLoading, setIsLoading] =
-        useState(false);
-    const [errorMessage, setErrorMessage] =
+    const [loadedKey, setLoadedKey] = useState("");
+    const requestKey = `${employee?.employeeId || ""}:${selectedMonth}`;
+    const isLoading = Boolean(employee && loadedKey !== requestKey);
+    const [loadError, setErrorMessage] =
         useState("");
+
+    const errorMessage = loadedKey === requestKey ? loadError : "";
 
     useEffect(() => {
         if (!employee) return;
@@ -94,8 +98,6 @@ export default function AttendanceHistoryModal({
             .split("-")
             .map(Number);
 
-        setIsLoading(true);
-        setErrorMessage("");
 
         Promise.all([
             getEmployeeAttendance(
@@ -111,6 +113,7 @@ export default function AttendanceHistoryModal({
         ])
             .then(([attendance, attendanceSummary]) => {
                 if (!isActive) return;
+                setErrorMessage("");
                 setRecords(attendance);
                 setSummary(attendanceSummary);
             })
@@ -123,13 +126,13 @@ export default function AttendanceHistoryModal({
                 );
             })
             .finally(() => {
-                if (isActive) setIsLoading(false);
+                if (isActive) setLoadedKey(requestKey);
             });
 
         return () => {
             isActive = false;
         };
-    }, [employee, selectedMonth]);
+    }, [employee, selectedMonth, requestKey]);
 
     const summaryCards = [
         {
@@ -247,7 +250,7 @@ export default function AttendanceHistoryModal({
                     )}
                 </div>
 
-                <div className="hidden overflow-x-auto rounded-xl border border-[#E2E8F0] sm:block">
+                <TableScroll label="Attendance History Modal" className="hidden  rounded-xl border border-[#E2E8F0] sm:block">
                     <table className="app-table w-full min-w-[660px] text-left">
                         <thead>
                             <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]">
@@ -323,7 +326,7 @@ export default function AttendanceHistoryModal({
                             )}
                         </tbody>
                     </table>
-                </div>
+                </TableScroll>
 
                 <div className="flex min-w-0 flex-col gap-3 break-words sm:hidden">
                     {isLoading ? (
@@ -341,7 +344,7 @@ export default function AttendanceHistoryModal({
                             return (
                                 <div
                                     key={record.id}
-                                    className="rounded-xl border border-[#E2E8F0] bg-white p-4"
+                                    className="app-glass rounded-xl border border-[#E2E8F0]  p-4"
                                 >
                                     <div className="flex items-center justify-between gap-3">
                                         <p className="text-sm font-semibold text-[#0F172A]">

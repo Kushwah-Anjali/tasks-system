@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 @theme {
-    --text-xs: 0.875rem;
+    --text-xs: 0.8125rem;
     --text-xs--line-height: 1.45;
-    --text-sm: 0.9375rem;
+    --text-sm: 0.875rem;
     --text-sm--line-height: 1.6;
     --text-base--line-height: 1.65;
 }
@@ -84,13 +84,13 @@
 .lead-cell-content { box-sizing: border-box; width: 100%; padding: 3px 4px; color: #334155; font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .lead-table-scroll:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
 .lead-table-scroll table { border-collapse: separate; border-spacing: 0; }
-.lead-table-scroll .app-table th { padding: .5rem; white-space: normal; background: #f8fafc; }
-.lead-table-scroll .app-table td { padding: .25rem; background: white; transition: background-color 120ms; }
-.lead-table-scroll .lead-data-row { cursor: pointer; }
-.lead-table-scroll .lead-data-row:hover td { background: #f1f5f9; }
-.lead-table-scroll td:first-child, .lead-table-scroll th:first-child { box-shadow: 1px 0 0 #e2e8f0; }
+.app-lead-table .app-table th { padding: .5rem; white-space: normal; background: #f8fafc; }
+.app-lead-table .app-table td { padding: .25rem; background: white; transition: background-color 120ms; }
+.app-lead-table .lead-data-row { cursor: pointer; }
+.app-lead-table .lead-data-row:hover td { background: #f1f5f9; }
+.app-lead-table td:first-child, .app-lead-table th:first-child { box-shadow: 1px 0 0 #e2e8f0; }
 .lead-table-scroll.is-panning, .lead-table-scroll.is-panning * { cursor: grabbing; user-select: none; }
 
-.lead-table-scroll .app-table td { white-space: normal; }
-.lead-table-scroll .app-table td:first-child { min-width: 190px; }
+.app-lead-table .app-table td { white-space: normal; }
+.app-lead-table .app-table td:first-child { min-width: 190px; }
 .lead-table-scroll .lead-cell-content > p:first-child { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

@@ -1,6 +1,6 @@
 import { useForm } from "react-hook-form";
 import { motion } from "framer-motion";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "../ui/icons";
 import PasswordInput from "./PasswordInput";
 import type { Department } from "../../types/department";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -156,6 +156,7 @@ export default function RegisterForm({
   const onFormSubmit = (
     values: RegisterFormValues
   ) => {
+    if (isSubmitting) return;
     onSubmit(values);
   };
 
@@ -166,7 +167,7 @@ export default function RegisterForm({
       noValidate
     >
       {errorMessage ? (
-        <div className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-[#EF4444]">
+        <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
           {errorMessage}
         </div>
       ) : null}
@@ -403,7 +404,7 @@ export default function RegisterForm({
         whileTap={{
           scale: isSubmitting ? 1 : 0.98,
         }}
-        className="mt-1 flex h-12 w-full items-center justify-center rounded-xl bg-[#2563EB] text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
+        className="mt-1 flex h-12 w-full items-center justify-center rounded-xl bg-blue-700 text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isSubmitting ? (
           <span className="flex items-center gap-2">
@@ -419,7 +420,7 @@ export default function RegisterForm({
           type="button"
           onClick={onCancel}
           disabled={isSubmitting}
-          className="flex h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white text-sm font-semibold text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-60"
+          className="app-glass flex h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1]  text-sm font-semibold text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-60"
         >
           Cancel
         </button>

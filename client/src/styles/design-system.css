@@ -1,0 +1,87 @@
+/* App-wide tokens. Solid near-white surfaces are the fallback for light glass. */
+
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --app-primary: #1d4ed8;
+  --app-primary-hover: #1e40af;
+  --app-text: #0f172a;
+  --app-muted: #64748b;
+  --app-border: #dce3ed;
+  --app-surface: #fcfdff;
+  --app-radius: 1rem;
+  --app-shadow: 0 4px 16px rgb(30 41 59 / 5%);
+  --app-space-1: 4px;
+  --app-space-2: 8px;
+  --app-space-3: 12px;
+  --app-space-4: 16px;
+  --app-space-6: 24px;
+  --app-space-8: 32px;
+}
+
+html { font-family: var(--font-sans); }
+@layer base { *, ::before, ::after { border-color: var(--app-border); } }
+body { font-family: var(--font-sans); font-size: .9375rem; line-height: 1.5; }
+button, input, select, textarea { font-family: inherit; }
+.app-shell { background: #f3f6fa; color: var(--app-text); }
+.app-shell > div, .app-shell main, .app-shell main > *, .app-modal { min-width: 0; }
+.app-shell main { width: 100%; }
+.app-shell main main { padding: 0; }
+.app-shell h1, .app-auth h1 { font-size: clamp(1.5rem, 2vw, 1.75rem); font-weight: 700; line-height: 1.25; }
+.app-shell h2, .app-modal h2 { font-size: 1.125rem; font-weight: 700; line-height: 1.4; }
+.app-shell h3, .app-modal h3 { font-size: 1rem; font-weight: 600; line-height: 1.4; }
+.app-shell :is(h1,h2,h3,p,dd), .app-modal :is(h2,p) { overflow-wrap: anywhere; }
+.app-panel, .app-glass { border: 1px solid var(--app-border); border-radius: var(--app-radius); background: var(--app-surface); box-shadow: var(--app-shadow); }
+@supports (backdrop-filter: blur(8px)) {
+  .app-panel, .app-glass { background: rgb(255 255 255 / 88%); backdrop-filter: blur(8px); }
+}
+.app-panel-header { padding: 1rem 1.5rem; background: #f8fafc; }
+.app-filter-panel { padding: 1rem; }
+.app-shell :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea),
+.app-modal :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea) {
+  min-width: 0; max-width: 100%; min-height: 2.75rem; border-radius: .625rem;
+  background-color: #fff; font-size: .875rem; line-height: 1.5;
+}
+.app-shell textarea, .app-modal textarea { min-height: 6rem; }
+.app-shell button, .app-modal button, .app-auth button { touch-action: manipulation; }
+.app-shell button:not([role="switch"]), .app-modal button, .app-auth button { min-height: 2.75rem; }
+.app-shell button[aria-label]:not(:has(span)):not(:has(p)), .app-modal button[aria-label], .app-auth button[aria-label] { min-width: 2.75rem; }
+.app-shell :is(button,a)[class*="bg-blue-6"], .app-shell :is(button,a)[class*="bg-blue-7"],
+.app-modal :is(button,a)[class*="bg-blue-6"], .app-modal :is(button,a)[class*="bg-blue-7"] { background-color: var(--app-primary); }
+.app-shell :is(button,a)[class*="bg-blue-6"]:hover, .app-shell :is(button,a)[class*="bg-blue-7"]:hover,
+.app-modal :is(button,a)[class*="bg-blue-6"]:hover, .app-modal :is(button,a)[class*="bg-blue-7"]:hover { background-color: var(--app-primary-hover); }
+.app-shell :is(button,a):disabled { opacity: .6; }
+.app-shell :is(button,a) > svg, .app-modal button > svg { flex-shrink: 0; }
+.app-shell :is(button,a) > svg, .app-modal button > svg { width: 18px; height: 18px; }
+.app-glass .app-glass { background: #fff; box-shadow: none; backdrop-filter: none; }
+.app-shell button > svg:not([class*="animate-spin"]) { stroke-width: 0; }
+.app-sidebar { width: 240px; }
+.app-shell .app-sidebar nav a > svg { width: 22px; height: 22px; }
+.app-sidebar nav a { min-height: 44px; padding: .625rem .875rem; font-size: .9375rem; }
+.app-sidebar nav { padding: 1rem .75rem; }
+.app-topbar { min-height: 4.5rem; height: auto; padding-block: .5rem; background: var(--app-surface); }
+.app-shortcut-icon { display: flex; width: 44px; height: 44px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: .75rem; }
+.app-shortcut-icon svg { width: 28px; height: 28px; }
+.app-table-scroll { max-width: 100%; max-height: min(65dvh, 720px); overflow: auto; -webkit-overflow-scrolling: touch; }
+.app-table-scroll thead th { position: sticky; top: 0; z-index: 2; background: #edf2f8; }
+.app-lead-table thead th { z-index: 20; }
+.app-lead-table thead th:first-child { z-index: 30; }
+.app-table-scroll .app-action-table thead th:last-child { z-index: 3; }
+.app-table td { padding-block: .75rem; font-size: .875rem; background-color: #fff; }
+.app-table th { padding-block: .75rem; font-size: .8125rem; }
+.app-table tbody tr:hover td { background: #f5f8fc; }
+.app-table tbody tr.task-row-attention td { background: #fffbeb; }
+.app-table tbody tr.task-row-attention:hover td { background: #fef3c7; }
+.lead-cell-frame { height: auto; min-height: 104px; }
+.app-result-container { z-index: 1100; }
+.swal2-popup { font-family: var(--font-sans); border: 1px solid var(--app-border); border-radius: var(--app-radius); }
+.app-auth { background: #f3f6fa; }
+.app-modal { max-height: calc(100dvh - 2rem); }
+.app-shell [role="tablist"] { max-width: 100%; }
+@media (min-width: 1024px) { .app-shell > .app-content { padding-left: 240px; } }
+@media (max-width: 639px) {
+  .app-panel-header { padding: 1rem; }
+  .app-shell main { padding: 1rem; }
+  .app-shell main main { padding: 0; }
+  .app-sidebar { width: min(280px, calc(100vw - 48px)); }
+  .app-modal :is(input,select,textarea), .app-auth input { font-size: 1rem; }
+}

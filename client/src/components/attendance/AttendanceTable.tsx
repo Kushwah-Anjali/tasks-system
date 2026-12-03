@@ -1,3 +1,4 @@
+import TableScroll from "../ui/TableScroll";
 import {
     BriefcaseBusiness,
     Building2,
@@ -5,7 +6,7 @@ import {
     History,
     Save,
     Users,
-} from "lucide-react";
+} from "../ui/icons";
 
 import type {
     AttendanceDraft,
@@ -114,10 +115,10 @@ export default function AttendanceTable({
     const activePage = Math.min(pageIndex, pageCount - 1);
     const visibleEmployees = sortedEmployees.slice(activePage * pageSize, (activePage + 1) * pageSize);
     const toggleSort = (column: typeof sortBy) => { onSortChange(column, sortBy === column && sortDirection === "asc" ? "desc" : "asc"); setPageIndex(0); };
-    const header = (column: typeof sortBy, label: string) => <button type="button" onClick={() => toggleSort(column)} aria-label={`Sort by ${label}`} className="text-left">{label}{sortBy === column ? sortDirection === "desc" ? " ↓" : " ↑" : ""}</button>;
+    const header = (column: typeof sortBy, label: string) => <button type="button" onClick={() => toggleSort(column)} aria-label={`Sort by ${label}`} className="text-left" title={`Sort by ${label}`}>{label}{sortBy === column ? sortDirection === "desc" ? " ↓" : " ↑" : ""}</button>;
     return (
-        <div className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
-            <div className="hidden overflow-x-auto lg:block">
+        <div className="app-glass overflow-hidden rounded-2xl border border-[#E2E8F0]  ">
+            <TableScroll label="Attendance Table" className="hidden  lg:block">
                 <table className="app-table w-full min-w-[1080px] text-left">
                     <thead>
                         <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]">
@@ -199,7 +200,7 @@ export default function AttendanceTable({
                         )}
                     </tbody>
                 </table>
-            </div>
+            </TableScroll>
 
             <div className="flex flex-col divide-y divide-[#E2E8F0] lg:hidden">
                 {isLoading ? (
@@ -370,7 +371,7 @@ export default function AttendanceTable({
                                             onClick={() =>
                                                 onSave(employee)
                                             }
-                                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+                                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
                                         >
                                             <Save className="h-3.5 w-3.5" />
                                             {isSaving

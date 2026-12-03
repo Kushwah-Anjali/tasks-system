@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useLogout } from "../../hooks/useLogout";
 import { useNotificationCenter } from "../../hooks/useNotificationCenter";
 import NotificationPanel from "./NotificationPanel";
@@ -11,12 +11,11 @@ import type {
 } from "../../types/auth";
 import {
   Menu,
-  Search,
   ChevronDown,
   Settings,
   LogOut,
   // UserRound,
-} from "lucide-react";
+} from "../ui/icons";
 
 function ProfileMenuItem({
   icon,
@@ -48,8 +47,9 @@ function ProfileMenuItem({
 interface NavbarProps {
     onMenuClick: () => void;
     user: AuthUser;
+    sidebarOpen?: boolean;
 }
-export default function Navbar({ onMenuClick, user }: NavbarProps) {
+export default function Navbar({ onMenuClick, user, sidebarOpen = false }: NavbarProps) {
   const navigate = useNavigate();
   const { profile, defaultPresetId } = useUserAvatarProfile(user.id);
   const {
@@ -82,38 +82,26 @@ const {
         setProfileOpen(false);
       }
     }
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setProfileOpen(false); profileRef.current?.querySelector("button")?.focus(); } };
+    document.addEventListener("keydown", escape);
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    return () => { document.removeEventListener("mousedown", handleClickOutside); document.removeEventListener("keydown", escape); };
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 flex h-20 items-center gap-3 border-b border-[#E2E8F0] bg-white/95 px-4 backdrop-blur-sm sm:px-6">
+    <header className="app-topbar sticky top-0 z-30 flex h-20 items-center gap-3 border-b border-[#E2E8F0] bg-white/95 px-4 backdrop-blur-sm sm:px-6">
  
       <button
         onClick={onMenuClick}
         className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] lg:hidden"
-        aria-label="Open sidebar"
+        aria-label="Open sidebar" title="Open sidebar" aria-controls="app-sidebar" aria-expanded={sidebarOpen}
       >
         <Menu className="h-5 w-5" />
       </button>
-      <div className="relative hidden flex-1 max-w-md sm:block">
-        <Search
-          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
-          strokeWidth={2}
-        />
-        <input
-          type="text"
-          placeholder="Search employees, tasks..."
-          className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-10 pr-4 text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none transition-all duration-150 focus:border-[#2563EB] focus:bg-white focus:ring-4 focus:ring-[#2563EB]/10"
-        />
-      </div>
-      <button
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] sm:hidden"
-        aria-label="Search"
-      >
-        <Search className="h-[18px] w-[18px]" />
-      </button>
-
+      <nav aria-label="Quick links" className="flex flex-wrap gap-1 text-sm font-semibold text-slate-600">
+        <Link to="/tasks" className="inline-flex min-h-11 items-center rounded-lg px-3 hover:bg-blue-50 hover:text-blue-800">Tasks</Link>
+        <Link to="/leads" className="inline-flex min-h-11 items-center rounded-lg px-3 hover:bg-blue-50 hover:text-blue-800">Leads</Link>
+      </nav>
       <div className="ml-auto flex items-center gap-2 sm:gap-3">
         
         <NotificationPanel
@@ -142,8 +130,9 @@ const {
         {/* ============================== */}
         <div className="relative" ref={profileRef}>
           <button
+            aria-label="Account menu" aria-expanded={profileOpen}
             onClick={() => setProfileOpen((prev) => !prev)}
-            className="flex items-center gap-2 rounded-xl px-1.5 py-1 hover:bg-[#F1F5F9] sm:pl-1.5 sm:pr-3"
+            className="flex items-center gap-2 rounded-xl px-1.5 py-1 hover:bg-[#F1F5F9] sm:pl-1.5 sm:pr-3" title="Account menu"
           >
             <UserAvatar userId={user.id} name={user.full_name} presetId={profile.avatarPresetId || defaultPresetId} photoUrl={profile.photoUrl} size={40} />
             <span className="hidden text-sm font-medium text-[#0F172A] sm:block">

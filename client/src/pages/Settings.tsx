@@ -24,7 +24,7 @@ export default function Settings() {
   const user = getCurrentUser();
   if (!user) return null;
 
-  const content = <div className="mx-auto w-full max-w-3xl space-y-5"><ProfileSettings userId={user.id} name={user.full_name} /><ChangePasswordForm /></div>;
+  const content = <div className="mx-auto w-full max-w-3xl space-y-5"><header><h1 id="settings-heading" tabIndex={-1}>Settings</h1><p className="mt-1 text-sm text-slate-600">Manage your profile and account password.</p></header><ProfileSettings userId={user.id} name={user.full_name} /><ChangePasswordForm /></div>;
   if (user.role === "admin") return <AdminLayout user={user}>{content}</AdminLayout>;
   if (user.role === "employee") {
     return <EmployeeDashboardLayout employeeId={user.id} employeeName={user.full_name} employeeInitials={getInitials(user.full_name)}>{content}</EmployeeDashboardLayout>;
@@ -42,6 +42,7 @@ function ProfileSettings({ userId, name }: { userId: number; name: string }) {
   const dirty = selectedPreset !== saved;
 
   const save = async () => {
+    if (saving || !dirty || loading) return;
     setSaving(true); setError("");
     try {
       const updated = await saveMyAvatarPreset(selectedPreset);
@@ -54,11 +55,11 @@ function ProfileSettings({ userId, name }: { userId: number; name: string }) {
     } finally { setSaving(false); }
   };
 
-  return <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6" aria-labelledby="profile-settings-title">
-    <div className="flex items-center gap-3"><UserAvatar userId={userId} name={name} presetId={selectedPreset} photoUrl={profile.photoUrl} size={56} /><div><h1 id="profile-settings-title" tabIndex={-1} className="text-xl font-bold tracking-tight text-[#0F172A]">Profile</h1><p className="mt-1 text-sm text-[#64748B]">Choose how your profile picture appears.</p></div></div>
+  return <section className="app-glass rounded-2xl border border-[#E2E8F0]  p-4  sm:p-6" aria-labelledby="profile-settings-title">
+    <div className="flex items-center gap-3"><UserAvatar userId={userId} name={name} presetId={selectedPreset} photoUrl={profile.photoUrl} size={56} /><div><h2 id="profile-settings-title" tabIndex={-1} className="font-bold text-slate-900">Profile</h2><p className="mt-1 text-sm text-[#64748B]">Choose how your profile picture appears.</p></div></div>
     <div className="mt-5 flex flex-wrap gap-2"><button type="button" onClick={() => document.getElementById("avatar-presets")?.focus()} className="rounded-lg bg-blue-700 px-3.5 py-2 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">Choose Avatar</button><button type="button" disabled className="cursor-not-allowed rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-500" title="Persistent photo storage is not configured">Upload Photo</button><button type="button" disabled className="cursor-not-allowed rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-500">Remove Photo / Use Avatar</button></div>
     <p className="mt-2 text-xs text-slate-500">Photo uploads are unavailable until durable object storage is configured. Preset avatars are saved to your account.</p>
-    <fieldset className="mt-4"><legend className="mb-2 text-sm font-semibold text-slate-800">Choose an avatar</legend><div id="avatar-presets" tabIndex={-1} className="grid grid-cols-4 gap-2 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:grid-cols-6">{AVATAR_PRESETS.map((avatar) => <button key={avatar.id} type="button" aria-label={`${avatar.label}${selectedPreset === avatar.id ? ", selected" : ""}`} aria-pressed={selectedPreset === avatar.id} onClick={() => { setSelected(avatar.id); setError(""); }} className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-xl border p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${selectedPreset === avatar.id ? "border-blue-600 bg-blue-50 ring-2 ring-blue-200" : "border-slate-200 hover:bg-slate-50"}`}><UserAvatar userId={userId} name={name} presetId={avatar.id} size={42} /><span className="text-[11px] text-slate-600">{avatar.label}</span></button>)}</div></fieldset>
+    <fieldset className="mt-4"><legend className="mb-2 text-sm font-semibold text-slate-800">Choose an avatar</legend><div id="avatar-presets" tabIndex={-1} className="grid grid-cols-4 gap-2 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:grid-cols-6">{AVATAR_PRESETS.map((avatar) => <button key={avatar.id} type="button" aria-label={`${avatar.label}${selectedPreset === avatar.id ? ", selected" : ""}`} aria-pressed={selectedPreset === avatar.id} onClick={() => { setSelected(avatar.id); setError(""); }} className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-xl border p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${selectedPreset === avatar.id ? "border-blue-600 bg-blue-50 ring-2 ring-blue-200" : "border-slate-200 hover:bg-slate-50"}`} title={`${avatar.label}${selectedPreset === avatar.id ? ", selected" : ""}`}><UserAvatar userId={userId} name={name} presetId={avatar.id} size={42} /><span className="text-[11px] text-slate-600">{avatar.label}</span></button>)}</div></fieldset>
     {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
     <div className="mt-4 flex justify-end gap-2"><button type="button" disabled={!dirty || saving} onClick={() => { setSelected(null); setError(""); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50">Cancel</button><button type="button" disabled={!dirty || saving || loading} onClick={() => void save()} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : "Save"}</button></div>
   </section>;
@@ -104,11 +105,7 @@ function ChangePasswordForm() {
 
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <div className="mb-5">
-        <h1 id="settings-heading" tabIndex={-1} className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">Settings</h1>
-        <p className="mt-1 text-sm text-[#64748B]">Update your account password.</p>
-      </div>
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-6">
+      <section className="app-glass rounded-2xl border border-[#E2E8F0]  p-4  sm:p-6">
         <h2 className="text-base font-semibold text-[#0F172A]">Change password</h2>
         <p className="mt-1 text-sm text-[#64748B]">Use at least 6 characters. You’ll be signed out on all devices after changing it.</p>
         <form onSubmit={(event) => void handleSubmit(event)} className="mt-5 space-y-4" noValidate>

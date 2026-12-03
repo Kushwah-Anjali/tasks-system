@@ -1,3 +1,4 @@
+import TableScroll from "../ui/TableScroll";
 import { useMemo, useState } from "react";
 import {
   createColumnHelper,
@@ -12,7 +13,7 @@ import {
   ArrowUpDown,
   ShieldCheck,
   Users,
-} from "lucide-react";
+} from "../ui/icons";
 
 import EmployeeStatusBadge from "./EmployeeStatusBadge";
 import EmployeeActionsMenu from "./EmployeeActionMenu";
@@ -249,8 +250,8 @@ columnHelper.display({
   const rows = table.getRowModel().rows;
 
   return (
-    <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-      <div className="overflow-x-auto">
+    <div className="app-glass rounded-2xl border border-[#E2E8F0]  ">
+      <TableScroll label="Employee Table" className="">
         <table className="app-table app-action-table w-full min-w-[1180px] text-left">
           <thead>
             {table
@@ -362,7 +363,7 @@ columnHelper.display({
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
 
       {!isLoading && rows.length > 0 ? (
         <EmployeePagination table={table} />

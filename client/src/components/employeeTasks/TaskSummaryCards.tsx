@@ -42,7 +42,7 @@ export default function TaskSummaryCards(
             {summaryCards.map((card) => (
                 <div
                     key={card.key}
-                    className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm"
+                    className="app-glass rounded-2xl border border-[#E2E8F0]  p-5 "
                 >
                     <p className="text-sm font-medium text-[#64748B]">
                         {card.label}

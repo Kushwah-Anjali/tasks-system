@@ -1,9 +1,10 @@
+import { Link } from "react-router-dom";
 import {
     CalendarCheck2,
     ClipboardList,
     UserX,
     Users,
-} from "lucide-react";
+} from "../components/ui/icons";
 import { useEffect, useState } from "react";
 
 import DashboardLayout from "../components/layout/DashboardLayout";
@@ -101,7 +102,7 @@ export default function ManagerDashboard() {
 
     return (
         <DashboardLayout user={user}>
-            <WelcomeCard name={user.full_name} />
+            <WelcomeCard name={user.full_name} /><Link to="/managers" className="app-glass mt-4 flex items-center gap-2 rounded-xl border border-slate-200 p-4 font-bold"><Users className="h-5 w-5"/>Managers</Link>
 
             {errorMessage ? (
                 <div className="mt-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">

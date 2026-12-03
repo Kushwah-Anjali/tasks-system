@@ -1,3 +1,4 @@
+import TableScroll from "../ui/TableScroll";
 import type {
     RecentAttendanceRecord,
     RecentAttendanceStatus,
@@ -55,7 +56,7 @@ export default function RecentAttendance({
     isLoading = false,
 }: RecentAttendanceProps) {
     return (
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
+        <div className="app-glass rounded-2xl border border-[#E2E8F0]  ">
             <div className="flex flex-col gap-3 border-b border-[#E2E8F0] bg-slate-50 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <div>
                     <h2 className="text-base font-semibold text-[#0F172A]">Today&apos;s Attendance</h2>
@@ -64,7 +65,7 @@ export default function RecentAttendance({
                 <ExportExcelButton endpoint="/dashboard/recent-attendance/export" params={{}} disabled={isLoading || rows.length === 0} />
             </div>
 
-            <div className="overflow-x-auto">
+            <TableScroll label="Recent Attendance" className="">
                 <table className="app-table w-full min-w-[720px] text-left">
                     <thead>
                         <tr className="border-b border-[#E2E8F0]">
@@ -169,7 +170,7 @@ export default function RecentAttendance({
                         )}
                     </tbody>
                 </table>
-            </div>
+            </TableScroll>
         </div>
     );
 }

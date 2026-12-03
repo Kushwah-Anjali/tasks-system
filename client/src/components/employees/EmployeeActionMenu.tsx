@@ -1,4 +1,4 @@
-import { Eye, Pencil, UserRoundX } from "lucide-react";
+import { Eye, Pencil, UserRoundX } from "../ui/icons";
 import type { Employee } from "../../types/employee";
 
 interface EmployeeActionsMenuProps {

@@ -21,7 +21,7 @@ export default function TaskProgressBar({
         >
             <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[#F1F5F9]">
                 <div
-                    className="h-full rounded-full bg-[#2563EB] transition-[width] duration-300"
+                    className="h-full rounded-full bg-blue-700 transition-[width] duration-300"
                     style={{
                         width: `${normalizedProgress}%`,
                     }}

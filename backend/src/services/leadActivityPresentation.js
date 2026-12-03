@@ -6,7 +6,7 @@ const MANAGER_EVENT_TYPES = new Set([
   "assigned", "approved", "rework_requested", "reassigned", "ended", "lead_completed",
   "execution_review_returned", "execution_review_acknowledged",
 ]);
-const EMPLOYEE_EVENT_TYPES = new Set(["employee_update_submitted", "execution_submitted", "submitted"]);
+const EMPLOYEE_EVENT_TYPES = new Set(["employee_update_submitted", "execution_submitted", "submitted", "employee_progress_remark", "schedule_method_changed"]);
 
 const cleanName = (value) => typeof value === "string" && value.trim() ? value.trim().slice(0, 100) : null;
 const assignedNames = (metadata) => Array.isArray(metadata?.assignees)
@@ -27,11 +27,13 @@ const actionLabel = (eventType, metadata) => {
     case "created": return "Created lead";
     case "manager_remark": return "Added a remark";
     case "employee_update_submitted": return "Submitted an update for review";
+    case "employee_progress_remark": return "Saved a progress remark (self update)";
+    case "schedule_method_changed": return "Selected or changed scheduled communication method";
     case "execution_submitted": case "submitted": return "Submitted work for review";
-    case "manager_update_acknowledged": return "Reviewed an update";
-    case "manager_update_returned": return "Returned an update with instructions";
-    case "execution_assignment_approved": case "approved": case "execution_review_acknowledged": return "Approved submitted work";
-    case "execution_assignment_rework_requested": case "rework_requested": case "execution_review_returned": return "Requested rework";
+    case "manager_update_acknowledged": return "Acknowledged Sales submission";
+    case "manager_update_returned": return "Reassigned Sales work with instructions";
+    case "execution_assignment_approved": case "approved": case "execution_review_acknowledged": return "Acknowledged submitted work";
+    case "execution_assignment_rework_requested": case "rework_requested": case "execution_review_returned": return "Reassigned work with instructions";
     case "business_details_updated": return "Updated CP / SM";
     case "sales_assigned": return recipient ? `Assigned Sales follow-up to ${recipient}` : "Assigned Sales follow-up";
     case "final_returned_to_sales": return recipient ? `Returned lead to Sales with ${recipient}` : "Returned lead to Sales follow-up";

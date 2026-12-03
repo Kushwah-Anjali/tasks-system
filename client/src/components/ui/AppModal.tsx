@@ -5,7 +5,8 @@ import {
   type ReactNode,
 } from "react";
 
-import { X } from "lucide-react";
+import { X } from "./icons";
+import { createPortal } from "react-dom";
 
 type ModalSize =
   | "sm"
@@ -26,6 +27,9 @@ interface AppModalProps {
   size?: ModalSize;
 
   closeOnBackdrop?: boolean;
+  role?: "dialog" | "alertdialog";
+  descriptionId?: string;
+  closeDisabled?: boolean;
 }
 
 const sizeClasses: Record<
@@ -49,14 +53,19 @@ export default function AppModal({
   footer,
   size = "md",
   closeOnBackdrop = true,
+  role = "dialog",
+  descriptionId,
+  closeDisabled = false,
 }: AppModalProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const closeDisabledRef = useRef(closeDisabled);
 
   useEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    closeDisabledRef.current = closeDisabled;
+  }, [onClose, closeDisabled]);
 
   useEffect(() => {
     if (!open) return;
@@ -75,17 +84,24 @@ export default function AppModal({
     const handleKeyDown = (
       event: KeyboardEvent
     ) => {
-      if (document.querySelector(".swal2-container.swal2-shown")) return;
+      if (document.querySelector(".swal2-container .swal2-popup")) return;
+      const dialogs = document.querySelectorAll('.app-modal[aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== dialogRef.current) return;
       if (event.key === "Escape") {
-        onCloseRef.current();
+        event.preventDefault();
+        if (!closeDisabledRef.current) onCloseRef.current();
         return;
       }
       if (event.key === "Tab" && dialogRef.current) {
-        const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(focusableSelector));
+        const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(focusableSelector))
+          .filter((element) => element.getClientRects().length > 0);
         if (!focusable.length) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
+        if (!dialogRef.current.contains(document.activeElement)) {
+          event.preventDefault();
+          first.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
           event.preventDefault();
           last.focus();
         } else if (!event.shiftKey && document.activeElement === last) {
@@ -121,7 +137,7 @@ export default function AppModal({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="
         fixed inset-0 z-[100]
@@ -132,7 +148,7 @@ export default function AppModal({
       "
       onMouseDown={(event) => {
         if (
-          closeOnBackdrop &&
+          closeOnBackdrop && !closeDisabled &&
           event.target ===
             event.currentTarget
         ) {
@@ -142,9 +158,11 @@ export default function AppModal({
     >
       <div
         ref={dialogRef}
-        role="dialog"
+        role={role}
+        tabIndex={-1}
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={descriptionId || (description ? `${titleId}-description` : undefined)}
         className={`
           app-modal flex max-h-[90vh]
           w-full flex-col
@@ -179,7 +197,7 @@ export default function AppModal({
             </h2>
 
             {description ? (
-              <p
+              <p id={`${titleId}-description`}
                 className="
                   mt-1 text-sm
                   text-[#64748B]
@@ -193,6 +211,7 @@ export default function AppModal({
           <button
             type="button"
             onClick={onClose}
+            disabled={closeDisabled}
             aria-label="Close dialog"
             className="
               flex h-9 w-9
@@ -201,7 +220,7 @@ export default function AppModal({
               text-[#64748B]
               hover:bg-[#F1F5F9]
               hover:text-[#0F172A]
-            "
+            " title="Close dialog"
           >
             <X className="h-5 w-5" />
           </button>
@@ -235,6 +254,6 @@ export default function AppModal({
           </div>
         ) : null}
       </div>
-    </div>
+    </div>, document.body
   );
 }

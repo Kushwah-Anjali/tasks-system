@@ -35,13 +35,13 @@ export interface LeadActivity {
 export interface LeadScheduleEvent {
   id: number; type: "created" | "changed" | "outcome" | "cancelled"; label: string; actorId: number; actorName: string;
   previousDate: string | null; previousTime: string | null; date: string | null; time: string | null;
-  action: string | null; note: string; reason: string; outcome: string; createdAt: string;
+  action: string | null; previousAction?: string | null; note: string; reason: string; outcome: string; createdAt: string;
   acknowledged: boolean; acknowledgedAt: string | null; acknowledgedBy: string | null;
   reviewClosedAt: string | null; reviewCloseReason: string | null;
 }
 export interface LeadSchedule {
   id: number; leadId: number; assignmentId: number | null; employeeId: number | null; employeeName: string | null;
-  action: "call" | "visit" | "follow-up"; date: string; time: string | null; note: string; status: "pending" | "completed" | "cancelled";
+  action: "call" | "visit" | "follow-up" | null; date: string; time: string | null; note: string; status: "pending" | "completed" | "cancelled";
   version: number; createdBy: string; updatedBy: string; pendingReviewCount: number; events: LeadScheduleEvent[];
   unreadChangeCount?: number;
   customerName?: string; phone?: string; leadType?: LeadType | "Not specified";
@@ -135,6 +135,7 @@ export interface EmployeeLeadListRow {
   leadId: number;
   assignmentId: number;
   historical: boolean;
+  status: LeadStatus;
   leadReference: string;
   customerName: string;
   phone: string;
@@ -143,6 +144,8 @@ export interface EmployeeLeadListRow {
   leadType: LeadType | "Not specified";
   createdBy: string;
   assignedTo: string;
+  assignmentDate: string | null;
+  pendingSchedules: { id: number; date: string; employeeName: string }[];
   myAssignment: string;
   workStatus: LeadAssignment["workStatus"];
   latestRemark: string;
@@ -172,7 +175,7 @@ export interface EmployeeLeadListQuery {
   leadType: "all" | LeadType;
   page: number;
   pageSize: 10 | 25 | 50;
-  sortBy: "customerName" | "address" | "leadType" | "createdBy" | "assignedTo" | "myAssignment" | "latestRemark" | "referral" | "dueDate" | "ageDays";
+  sortBy: "customerName" | "address" | "leadType" | "createdBy" | "assignedTo" | "myAssignment" | "latestRemark" | "referral" | "dueDate" | "ageDays" | "scheduledDate";
   sortDirection: "asc" | "desc";
 }
 export interface EmployeeLeadListResponse {
@@ -250,8 +253,7 @@ export interface CreateLeadInput {
   referrerPhone?: string;
   channelPartner?: string;
   suryamitra?: string;
-  leadDate: string;
-  firstContact?: { action: "call" | "visit"; date: string; time?: string; note?: string } | null;
+  firstContact?: { date: string; time?: string; note?: string } | null;
   initialRemark: string;
   assignedToId: string | null;
 }

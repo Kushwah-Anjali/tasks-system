@@ -73,6 +73,17 @@ const lockActiveSalesAssignments = async (connection, leadId) => {
   return rows;
 };
 
+const ensurePreviousSalesAssignmentApproved = async (connection, leadId) => {
+  const [rows] = await connection.query(
+    "SELECT id, work_status, ended_at FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'sales' ORDER BY id DESC LIMIT 1 FOR UPDATE",
+    [leadId]
+  );
+  const previous = rows[0];
+  if (previous && (previous.work_status !== "approved" || !previous.ended_at)) {
+    throw new policy.LeadError("The previous Sales assignment must be approved and closed before another employee can be assigned.", 409, "PREVIOUS_SALES_UNRESOLVED");
+  }
+};
+
 const lockCurrentAssignments = async (connection, leadId) => {
   const [rows] = await connection.query(
     `SELECT a.*, d.name AS department_name
@@ -234,12 +245,12 @@ const loadLeadSchedules = async (connection, leadId, assignmentIds = null) => {
   return schedules.map((item) => ({
     id: Number(item.id), leadId: Number(item.lead_id), assignmentId: item.assignment_id == null ? null : Number(item.assignment_id),
     employeeId: item.assigned_user_id == null ? null : Number(item.assigned_user_id), employeeName: item.employee_name || null,
-    action: item.action, date: item.scheduled_date, time: item.scheduled_time ? String(item.scheduled_time).slice(0, 5) : null,
+    action: item.action || null, date: String(item.scheduled_date).slice(0, 10), time: item.scheduled_time ? String(item.scheduled_time).slice(0, 5) : null,
     note: item.note || "", status: item.status, version: Number(item.version), createdBy: item.created_by_name,
     updatedBy: item.updated_by_name, pendingReviewCount: Number(item.pending_review_count || 0),
     events: events.filter((event) => Number(event.schedule_id) === Number(item.id)).map((event) => ({
       id: Number(event.id), type: event.event_type, label: scheduleEventLabel(event.event_type), actorId: Number(event.actor_user_id), actorName: event.actor_name,
-      previousDate: event.previous_date, previousTime: event.previous_time ? String(event.previous_time).slice(0, 5) : null,
+      previousDate: event.previous_date, previousTime: event.previous_time ? String(event.previous_time).slice(0, 5) : null, previousAction: event.previous_action || null,
       date: event.new_date, time: event.new_time ? String(event.new_time).slice(0, 5) : null,
       action: event.action, note: event.note || "", reason: event.reason || "", outcome: event.outcome || "",
       createdAt: event.created_at, acknowledged: Boolean(event.manager_acknowledged_at), acknowledgedAt: event.manager_acknowledged_at,
@@ -467,13 +478,13 @@ const EMPLOYEE_REMARK_EVENT_TYPES = new Set([
 ]);
 const EMPLOYEE_SORT_FIELDS = new Set([
   "customerName", "address", "leadType", "createdBy", "assignedTo", "myAssignment",
-  "latestRemark", "referral", "dueDate", "ageDays",
+  "latestRemark", "referral", "dueDate", "ageDays", "scheduledDate",
 ]);
 const EMPLOYEE_WORK_LABELS = {
   assigned: "In progress",
   submitted: "Awaiting review",
-  rework_requested: "Changes requested",
-  approved: "Approved",
+  rework_requested: "Reassignment instructions",
+  approved: "Acknowledged",
   ended: "Ended",
 };
 
@@ -506,6 +517,7 @@ const employeeLeadListRow = (lead, assignment, historical = false) => ({
   leadId: Number(lead.id),
   assignmentId: Number(assignment.id),
   historical,
+  status: lead.status,
   leadReference: `Lead #${lead.id}`,
   customerName: lead.customerName,
   phone: lead.phone || "",
@@ -518,6 +530,8 @@ const employeeLeadListRow = (lead, assignment, historical = false) => ({
   leadType: lead.leadType || "Not specified",
   createdBy: lead.createdBy || "",
   assignedTo: assignment.employeeName || "",
+  assignmentDate: assignment.startedAt || null,
+  pendingSchedules: historical || !["Pending", "Follow-up"].includes(lead.status) ? [] : (lead.schedules || []).filter((item) => item.status === "pending" && Number(item.assignmentId) === Number(assignment.id)).map((item) => ({ id: item.id, date: String(item.date).slice(0, 10), employeeName: assignment.employeeName || "" })),
   myAssignment: historical
     ? assignment.outcome || EMPLOYEE_WORK_LABELS[assignment.workStatus] || assignment.workStatus
     : EMPLOYEE_WORK_LABELS[assignment.workStatus] || assignment.workStatus,
@@ -569,8 +583,10 @@ const pageEmployeeRows = (rows, options) => {
     : rows;
   const factor = options.sortDirection === "asc" ? 1 : -1;
   const sorted = matching.sort((left, right) => {
-    const leftValue = left[options.sortBy];
-    const rightValue = right[options.sortBy];
+    const scheduleDate = row => row.pendingSchedules.map(item => item.date).sort()[0] || null;
+    const leftValue = options.sortBy === "scheduledDate" ? scheduleDate(left) : left[options.sortBy];
+    const rightValue = options.sortBy === "scheduledDate" ? scheduleDate(right) : right[options.sortBy];
+    if (options.sortBy === "scheduledDate" && (leftValue == null || rightValue == null)) return (leftValue == null ? 1 : 0) - (rightValue == null ? 1 : 0) || left.assignmentId - right.assignmentId;
     let order = 0;
     if (leftValue == null && rightValue != null) order = 1;
     else if (leftValue != null && rightValue == null) order = -1;
@@ -644,7 +660,7 @@ const loadEmployeeAssignmentHistory = async (connection, userId, assignmentId = 
     const leadEndDecision = linkedActivities.find((event) => ["manager_status_changed", "manager_finalized"].includes(event.type) && ["On Hold", "Cancelled", "Final"].includes(String(event.metadata?.to || "")));
     const assignmentOutcome = reassigned
       ? "Reassigned (not completed)"
-      : row.work_status === "approved" ? "Approved"
+      : row.work_status === "approved" ? "Acknowledged"
         : leadEndDecision ? `Ended when lead moved to ${leadEndDecision.metadata.to}`
           : "Ended";
     const submittedEvent = [...allEvents].reverse().find((event) => ["submitted", "employee_update_submitted", "execution_submitted"].includes(event.type));
@@ -750,6 +766,13 @@ const createLead = async (input, user, requestKey) => {
   const data = policy.validateCreateLead(input);
   const firstContact = data.firstContact ? validateNewContact(data.firstContact) : null;
   return withTransaction(async (connection) => {
+    const [numberGuard] = await connection.query("SELECT COUNT(*) AS installed FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME IN ('leads_mobile_insert', 'leads_mobile_update', 'leads_mobile_delete', 'leads_mobile_register')");
+    if (Number(numberGuard[0]?.installed) !== 4) throw new policy.LeadError("Customer mobile protection requires the database migration before lead creation is available.", 503, "CUSTOMER_MOBILE_GUARD_REQUIRED");
+    // Take the same mutex as the triggers before acquiring lead/index locks.
+    // Otherwise concurrent idempotency gap locks can deadlock with INSERT's
+    // trigger mutex, returning 500 rather than the duplicate's normal 409.
+    const [mobileMutex] = await connection.query("SELECT id FROM lead_mobile_mutex WHERE id = 1 FOR UPDATE");
+    if (!mobileMutex.length) throw new policy.LeadError("Customer mobile protection requires the database migration before lead creation is available.", 503, "CUSTOMER_MOBILE_GUARD_REQUIRED");
     const [dupes] = await connection.query("SELECT id FROM leads WHERE created_by_user_id = ? AND create_request_key = ? LIMIT 1 FOR UPDATE", [user.id, requestKey]);
     if (dupes.length) throw new policy.LeadError("This create request was already processed.", 409, "DUPLICATE_REQUEST");
     const sales = await salesDepartment(connection, true);
@@ -763,17 +786,22 @@ const createLead = async (input, user, requestKey) => {
     let employee = null;
     if (data.assignedToId !== null) employee = await getActiveSalesEmployee(connection, data.assignedToId, true);
     const status = employee ? "Follow-up" : "Pending";
+    const createdAt = new Date();
+    const createdAtUtc = createdAt.toISOString().slice(0, 19).replace("T", " ");
+    const leadDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(createdAt);
     const [result] = await connection.query(
       `INSERT INTO leads
         (customer_name, customer_phone, customer_alternate_phone, address, source, source_detail, source_team_member_user_id, source_schema_version, referred_by, referrer_phone,
          channel_partner, suryamitra, lead_type, department_id, current_department_id, lead_date,
          initial_remark, latest_remark, next_follow_up_date, status, created_by_user_id,
-         assigned_to_user_id, assigned_department_id, create_request_key)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         assigned_to_user_id, assigned_department_id, create_request_key, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [data.customerName, data.phone, data.alternatePhone || null, data.address, data.source, data.sourceDetail, data.sourceTeamMemberId, 2, data.referredBy || null, data.referrerPhone || null,
-        data.channelPartner || null, data.suryamitra || null, data.leadType, sales.id, employee ? sales.id : null, data.leadDate,
+        data.channelPartner || null, data.suryamitra || null, data.leadType, sales.id, employee ? sales.id : null, leadDate,
         data.initialRemark, data.initialRemark, null, status, user.id,
-        employee?.id || null, employee ? sales.id : null, requestKey]
+        employee?.id || null, employee ? sales.id : null, requestKey, createdAtUtc]
     );
     const leadId = result.insertId;
     const assignmentId = employee ? await insertAssignment(connection, { leadId, employee, departmentId: sales.id, type: "sales", actorId: user.id, instruction: "New Sales follow-up." }) : null;
@@ -1110,6 +1138,7 @@ const submitEmployeeUpdate = async (id, body, user, assignmentId, requestKey) =>
       await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_manager_review", title: "Execution work needs review", message: "An assigned employee submitted execution work for review." });
       return employeeLeadView(await loadLeadDetail(connection, leadId), user.id);
     }
+    if (current?.assignment_type === "sales") policy.ensureCurrentSalesAssignment(lead, current, user.id, expectedId);
     if (!current || current.assignment_type !== "sales" || current.work_status === "submitted") throw new policy.LeadError("This assignment already has an update awaiting manager review.", 409, current?.work_status === "submitted" ? "DUPLICATE_SUBMISSION" : "INVALID_TRANSITION");
     if (!["assigned", "approved", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not ready for another update.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
@@ -1120,6 +1149,23 @@ const submitEmployeeUpdate = async (id, body, user, assignmentId, requestKey) =>
     await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_manager_review", title: "Lead update needs review", message: "An assigned employee submitted a lead update." });
     const updated = await loadLeadDetail(connection, leadId);
     return employeeLeadView(updated, user.id);
+  });
+};
+
+const saveEmployeeProgressRemark = async (id, body, user, assignmentIdValue, requestKey) => {
+  policy.ensureEmployee(user); allowBodyFields(body, ["remark"]);
+  const leadId = policy.validateId(id); const remark = requiredRemark(body.remark, "Progress remark");
+  return withTransaction(async (connection) => {
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
+    const expectedId = policy.validateAssignmentId(assignmentIdValue);
+    const current = await lockAssignment(connection, leadId, expectedId);
+    if (!current || Number(current.user_id) !== Number(user.id) || current.ended_at || !["assigned", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not open for work.", 409, "INVALID_TRANSITION");
+    if (current.assignment_type === "sales") policy.ensureCurrentSalesAssignment(lead, current, user.id, expectedId);
+    else if (current.assignment_type === "execution") policy.ensureExecutionAssignment(lead, current, user.id, expectedId);
+    else throw new policy.LeadError("This assignment is not open for work.", 409, "INVALID_TRANSITION");
+    await ensureUnusedRequest(connection, requestKey);
+    await addActivity(connection, { leadId, actorId: user.id, type: "employee_progress_remark", message: remark, metadata: { assignmentId: Number(current.id) }, requestKey });
+    return employeeLeadView(await loadLeadDetail(connection, leadId), user.id);
   });
 };
 
@@ -1138,9 +1184,15 @@ const reviewEmployeeUpdate = async (id, assignmentIdValue, body, user, requestKe
     if (assignment.assignment_type !== "sales" || assignment.ended_at || (assignment.work_status !== "submitted" && !isLegacyPending)) throw new policy.LeadError("This assignment has no employee update awaiting review.", 409, "INVALID_TRANSITION");
     if (!updates.length || Number(updates[0].id) !== updateActivityId) throw new policy.LeadError("This employee update is no longer the pending submission. Refresh and review the current update.", 409, "STALE_REVIEW");
     await ensureUnusedRequest(connection, requestKey);
-    const message = remark || "Employee update reviewed by manager.";
-    const workStatus = decision === "return" ? "rework_requested" : "assigned";
+    const message = remark || (decision === "return" ? "Instructions for reassignment." : "Submission acknowledged by manager.");
+    const workStatus = decision === "return" ? "rework_requested" : "approved";
     await connection.query("UPDATE lead_assignments SET work_status = ?, reviewed_at = NOW(), reviewed_by_user_id = ?, review_instruction = ? WHERE id = ?", [workStatus, user.id, decision === "return" ? remark : null, assignmentId]);
+    if (decision === "acknowledge") {
+      await connection.query(
+        "UPDATE lead_assignments SET ended_at = NOW(), ended_reason = ? WHERE id = ? AND ended_at IS NULL",
+        ["Acknowledged by manager.", assignmentId]
+      );
+    }
     await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: decision === "return" ? "rework_requested" : "approved", message, requestKey });
     const [pendingSalesReviews] = await connection.query(
       "SELECT COUNT(*) AS pending_count FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'sales' AND ended_at IS NULL AND work_status = 'submitted'",
@@ -1151,6 +1203,12 @@ const reviewEmployeeUpdate = async (id, assignmentIdValue, body, user, requestKe
       "UPDATE leads SET needs_creator_review = ?, review_kind = ?, version = version + 1 WHERE id = ?",
       [hasPendingSalesReview ? 1 : 0, hasPendingSalesReview ? "manager_update" : null, leadId]
     );
+    if (decision === "acknowledge") {
+      await connection.query(
+        "UPDATE leads SET assigned_to_user_id = NULL, assigned_department_id = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'sales' AND ended_at IS NULL)",
+        [leadId, leadId]
+      );
+    }
     await addActivity(connection, { leadId, actorId: user.id, type: decision === "return" ? "manager_update_returned" : "manager_update_acknowledged", message, metadata: { decision, assignmentId, updateActivityId }, requestKey });
     await notify(connection, { recipientId: assignment.user_id, actorId: user.id, leadId, assignmentId, type: decision === "return" ? "lead_update_returned" : "lead_update_reviewed", title: decision === "return" ? "Manager instructions" : "Update reviewed", message });
     return loadLeadDetail(connection, leadId);
@@ -1160,58 +1218,72 @@ const reviewEmployeeUpdate = async (id, assignmentIdValue, body, user, requestKe
 const setManagerLeadStatus = async (id, body, user, requestKey) => {
   requireManager(user); allowBodyFields(body, ["status", "remark"]);
   const leadId = policy.validateId(id); const status = body.status;
-  if (!["On Hold", "Cancelled", "Final"].includes(status)) throw new policy.LeadError("Choose On Hold, Cancelled, or Final.");
+  if (!["On Hold", "Cancelled", "Final", "Follow-up"].includes(status)) throw new policy.LeadError("Choose On Hold, Cancelled, Final, or resume Sales follow-up.");
   const remark = requiredRemark(body.remark, "Manager decision remark");
   return withTransaction(async (connection) => {
     const lead = await lockLead(connection, leadId); assertLeadMutable(lead); const currentAssignments = await lockCurrentAssignments(connection, leadId);
     if (lead.status === "Completed") throw new policy.LeadError("Completed leads are read-only.", 409, "INVALID_TRANSITION");
     if (lead.status === status) throw new policy.LeadError("The lead already has this status.", 409, "NO_CHANGE");
+    const activeSales = currentAssignments.filter((assignment) => assignment.assignment_type === "sales");
+    const resumingSales = status === "Follow-up";
+    if (resumingSales && (lead.status !== "On Hold" || lead.held_from_status !== "Follow-up" || activeSales.length !== 1 || currentAssignments.some((assignment) => assignment.assignment_type === "execution"))) {
+      throw new policy.LeadError("Only a held Sales assignment can be resumed.", 409, "INVALID_TRANSITION");
+    }
     if (currentAssignments.some((assignment) => assignment.work_status === "submitted") || (Number(lead.needs_creator_review) === 1 && lead.review_kind === "manager_update")) throw new policy.LeadError("Review each pending employee submission before changing the lead status.", 409, "REVIEW_PENDING");
+    if (status === "Final" && activeSales.some((assignment) => assignment.work_status !== "approved")) {
+      throw new policy.LeadError("Acknowledge and close the active Sales assignment before changing the lead status.", 409, "ACTIVE_SALES_ASSIGNMENT");
+    }
     if (status !== "Final" && currentAssignments.some((assignment) => assignment.assignment_type === "execution" && assignment.work_status === "approved")) {
       throw new policy.LeadError("An older approved assignment is still marked active. Review its history before changing this lead.", 409, "LEGACY_ACTIVE_APPROVED_ASSIGNMENT");
     }
     if (status === "Final" && (lead.status === "Working" || lead.held_from_status === "Working")) throw new policy.LeadError("An execution lead cannot be finalized again.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
-    await resolvePendingSalesSchedules(connection, lead, user.id, `Lead moved to ${status}: ${remark}`, requestKey);
+    const preservedSales = status === "On Hold" ? activeSales[0] : resumingSales ? activeSales[0] : null;
+    if (!preservedSales) await resolvePendingSalesSchedules(connection, lead, user.id, `Lead moved to ${status}: ${remark}`, requestKey);
+    const endedAssignmentIds = [];
     for (const current of currentAssignments) {
+      if (preservedSales && Number(current.id) === Number(preservedSales.id)) continue;
       if (current.assignment_type === "execution") {
+        await connection.query("UPDATE lead_assignments SET work_status = 'ended' WHERE id = ?", [current.id]);
+        await addAssignmentEvent(connection, { assignmentId: current.id, leadId, actorId: user.id, type: "ended", message: remark, metadata: { status }, requestKey });
+      } else if (status === "Cancelled" && current.assignment_type === "sales") {
         await connection.query("UPDATE lead_assignments SET work_status = 'ended' WHERE id = ?", [current.id]);
         await addAssignmentEvent(connection, { assignmentId: current.id, leadId, actorId: user.id, type: "ended", message: remark, metadata: { status }, requestKey });
       }
       await endAssignment(connection, current, remark);
+      endedAssignmentIds.push(Number(current.id));
     }
     const final = status === "Final";
     const heldFromStatus = status === "On Hold" ? (lead.status === "On Hold" ? lead.held_from_status : lead.status) : null;
     await connection.query(
-      `UPDATE leads SET status = ?, assigned_to_user_id = NULL, assigned_department_id = NULL,
-       latest_remark = ?, needs_creator_review = 0, review_kind = NULL, held_from_status = ?,
+      `UPDATE leads SET status = ?, assigned_to_user_id = ?, assigned_department_id = ?,
+       current_department_id = COALESCE(?, current_department_id), latest_remark = ?, needs_creator_review = 0,
+       review_kind = NULL, held_from_status = ?,
        finalized_at = CASE WHEN ? = 'Final' THEN NOW() ELSE finalized_at END,
        cancelled_at = CASE WHEN ? = 'Cancelled' THEN NOW() ELSE cancelled_at END,
        version = version + 1 WHERE id = ?`,
-      [status, remark, heldFromStatus, status, status, leadId]
+      [status, preservedSales?.user_id ?? null, preservedSales?.department_id ?? null, resumingSales ? preservedSales.department_id : null, remark, heldFromStatus, status, status, leadId]
     );
-    await addActivity(connection, { leadId, actorId: user.id, type: final ? "manager_finalized" : "manager_status_changed", message: remark, metadata: { from: lead.status, to: status, heldFromStatus, endedAssignmentIds: currentAssignments.map((assignment) => assignment.id) }, requestKey });
-    for (const current of currentAssignments) await notify(connection, { recipientId: current.user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_assignment_ended", title: "Lead assignment ended", message: `The manager changed this lead to ${leadStatusLabel(status)}.` });
+    await addActivity(connection, { leadId, actorId: user.id, type: final ? "manager_finalized" : "manager_status_changed", message: remark, metadata: { from: lead.status, to: status, heldFromStatus, ...(preservedSales ? { assignmentId: preservedSales.id } : {}), endedAssignmentIds }, requestKey });
+    if (preservedSales) {
+      const onHold = status === "On Hold";
+      await notify(connection, { recipientId: preservedSales.user_id, actorId: user.id, leadId, assignmentId: preservedSales.id, type: "lead_status_changed", title: onHold ? "Lead on hold" : "Sales follow-up resumed", message: onHold ? "The manager paused this lead. Your assignment remains active and can continue when the lead is resumed." : "The manager resumed this lead. You can continue your Sales follow-up." });
+    } else {
+      for (const current of currentAssignments) await notify(connection, { recipientId: current.user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_assignment_ended", title: "Lead assignment ended", message: `The manager changed this lead to ${leadStatusLabel(status)}.` });
+    }
     if (final) await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, type: "lead_finalized", title: "Lead finalized", message: "A manager marked this lead Final." });
     return loadLeadDetail(connection, leadId);
   });
 };
 
-const createSalesAssignment = async (connection, lead, employee, userId, instruction, requestKey, { additive = false } = {}) => {
+const createSalesAssignment = async (connection, lead, employee, userId, instruction, requestKey) => {
   const sales = await salesDepartment(connection, true);
   const assignmentId = await insertAssignment(connection, { leadId: lead.id, employee, departmentId: sales.id, type: "sales", actorId: userId, instruction });
-  if (additive) {
-    await connection.query(
-      "UPDATE leads SET current_department_id = ?, held_from_status = NULL, version = version + 1 WHERE id = ?",
-      [sales.id, lead.id]
-    );
-  } else {
-    await connection.query(
-      `UPDATE leads SET status = 'Follow-up', assigned_to_user_id = ?, assigned_department_id = ?, current_department_id = ?,
-         needs_creator_review = 0, review_kind = NULL, held_from_status = NULL, version = version + 1 WHERE id = ?`,
-      [employee.id, sales.id, sales.id, lead.id]
-    );
-  }
+  await connection.query(
+    `UPDATE leads SET status = 'Follow-up', assigned_to_user_id = ?, assigned_department_id = ?, current_department_id = ?,
+       needs_creator_review = 0, review_kind = NULL, held_from_status = NULL, version = version + 1 WHERE id = ?`,
+    [employee.id, sales.id, sales.id, lead.id]
+  );
   await addActivity(connection, { leadId: lead.id, actorId: userId, type: "sales_assigned", message: `Sales follow-up assigned to ${employee.full_name}. ${instruction || ""}`.trim(), metadata: { userId: employee.id, assigneeName: employee.full_name, departmentId: sales.id, instruction: instruction || null }, requestKey });
   await notify(connection, { recipientId: employee.id, actorId: userId, leadId: lead.id, assignmentId, type: "lead_assigned", title: "Lead assigned", message: "A Sales lead is ready for follow-up." });
   return assignmentId;
@@ -1223,14 +1295,15 @@ const assignSalesLead = async (id, body, user, requestKey) => {
     const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
     const currentAssignments = await lockCurrentAssignments(connection, leadId);
     const activeSales = currentAssignments.filter((assignment) => assignment.assignment_type === "sales");
+    if (activeSales.length) {
+      throw new policy.LeadError("Acknowledge and close the current Sales assignment before assigning another employee.", 409, "ACTIVE_SALES_ASSIGNMENT");
+    }
     if (currentAssignments.some((assignment) => assignment.assignment_type === "execution")) {
       throw new policy.LeadError("Execution work must be resolved through manager review before assigning Sales employees.", 409, "ACTIVE_EXECUTION_ASSIGNMENT");
     }
     policy.ensureCanAssignSales(lead);
     await ensureUnusedRequest(connection, requestKey);
-    if (activeSales.some((assignment) => Number(assignment.user_id) === assigneeId)) {
-      throw new policy.LeadError("This Sales employee already has an active assignment for the lead.", 409, "ACTIVE_SALES_ASSIGNMENT");
-    }
+    await ensurePreviousSalesAssignmentApproved(connection, leadId);
     const [pendingSchedules] = await connection.query("SELECT * FROM lead_sales_followups WHERE lead_id = ? AND status = 'pending' FOR UPDATE", [leadId]);
     let schedulesToResolve = [];
     if (!activeSales.length && pendingSchedules.length) {
@@ -1250,12 +1323,12 @@ const assignSalesLead = async (id, body, user, requestKey) => {
     const scheduleReason = policy.cleanText(body.scheduleReason, "Schedule disposition reason", { max: 500 });
     if (schedulesToResolve.length && body.scheduleDisposition === "cancel" && !scheduleReason) throw new policy.LeadError("Add a reason to cancel the pending appointment.", 400, "LEAD_INVALID", "scheduleReason");
     const employee = await getActiveSalesEmployee(connection, assigneeId, true);
-    const assignmentId = await createSalesAssignment(connection, lead, employee, user.id, body.instruction ? policy.cleanText(body.instruction, "Instruction", { max: 1000 }) : "Sales follow-up", requestKey, { additive: activeSales.length > 0 });
+    const assignmentId = await createSalesAssignment(connection, lead, employee, user.id, body.instruction ? policy.cleanText(body.instruction, "Instruction", { max: 1000 }) : "Sales follow-up", requestKey);
     for (const schedule of schedulesToResolve) {
       if (body.scheduleDisposition === "transfer") {
         await connection.query("UPDATE lead_sales_followups SET assignment_id = ?, updated_by_user_id = ?, version = version + 1 WHERE id = ?", [assignmentId, user.id, schedule.id]);
         await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId, assignmentId: schedule.assignment_id, actorId: user.id, type: "changed", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason: "Transferred to the newly assigned Sales employee.", manager: true, requestKey: `${requestKey}_schedule_transfer_${schedule.id}` });
-        await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, scheduleId: schedule.id, type: "lead_schedule_changed", title: "Appointment assigned to you", message: `A pending ${contactActionLabel(schedule.action)} for ${lead.customer_name} on ${schedule.scheduled_date}${schedule.scheduled_time ? ` at ${String(schedule.scheduled_time).slice(0, 5)}` : ""} was transferred to your assignment.` });
+        await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, scheduleId: schedule.id, type: "lead_schedule_changed", title: "Appointment assigned to you", message: `A pending ${schedule.action ? contactActionLabel(schedule.action) : "scheduled contact"} for ${lead.customer_name} on ${schedule.scheduled_date}${schedule.scheduled_time ? ` at ${String(schedule.scheduled_time).slice(0, 5)}` : ""} was transferred to your assignment.` });
       } else {
         await connection.query("UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, schedule.id]);
         await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId, assignmentId: schedule.assignment_id, actorId: user.id, type: "cancelled", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason: scheduleReason, manager: true, requestKey: `${requestKey}_schedule_cancel_${schedule.id}` });
@@ -1279,6 +1352,7 @@ const returnFinalToSales = async (id, body, user, requestKey) => {
       throw new policy.LeadError("Only a Final lead without an active assignment can be returned to Sales.", 409, "INVALID_TRANSITION");
     }
     await ensureUnusedRequest(connection, requestKey);
+    await ensurePreviousSalesAssignmentApproved(connection, leadId);
     const employee = await getActiveSalesEmployee(connection, assigneeId, true);
     await createSalesAssignment(connection, lead, employee, user.id, instruction, requestKey);
     await addActivity(connection, { leadId, actorId: user.id, type: "final_returned_to_sales", message: instruction, metadata: { assigneeId: employee.id, assigneeName: employee.full_name }, requestKey: `${requestKey}_sales` });
@@ -1347,13 +1421,13 @@ const reviewExecutionAssignment = async (id, assignmentIdValue, body, user, requ
     if (lead.status !== "Working" || assignment.assignment_type !== "execution" || assignment.ended_at || assignment.work_status !== "submitted") throw new policy.LeadError("This assignment has no submission awaiting review.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
     const status = decision === "approve" ? "approved" : "rework_requested";
-    const message = remark || "Execution work approved by manager.";
+    const message = remark || (decision === "rework" ? "Instructions for reassignment." : "Submission acknowledged by manager.");
     await connection.query(
       `UPDATE lead_assignments SET work_status=?, reviewed_at=NOW(), reviewed_by_user_id=?, review_instruction=?,
        ended_at=CASE WHEN ? = 'approved' THEN NOW() ELSE ended_at END,
        ended_reason=CASE WHEN ? = 'approved' THEN ? ELSE ended_reason END
        WHERE id=?`,
-      [status, user.id, decision === "rework" ? remark : null, status, status, decision === "approve" ? "Approved by manager." : null, assignmentId]
+      [status, user.id, decision === "rework" ? remark : null, status, status, decision === "approve" ? "Acknowledged by manager." : null, assignmentId]
     );
     await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: status, message, requestKey });
     await addActivity(connection, { leadId, actorId: user.id, type: decision === "approve" ? "execution_assignment_approved" : "execution_assignment_rework_requested", message, metadata: { assignmentId }, requestKey });
@@ -1463,11 +1537,11 @@ const validateScheduleDateTime = (date, time) => {
 const insertScheduleEvent = async (connection, values) => {
   const [result] = await connection.query(
     `INSERT INTO lead_sales_followup_events
-      (schedule_id, lead_id, assignment_id, actor_user_id, event_type, previous_date, previous_time,
+      (schedule_id, lead_id, assignment_id, actor_user_id, event_type, previous_date, previous_time, previous_action,
        new_date, new_time, action, note, reason, outcome, manager_acknowledged_by_user_id, manager_acknowledged_at, request_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [values.scheduleId, values.leadId, values.assignmentId, values.actorId, values.type, values.previousDate || null, values.previousTime || null,
-      values.date || null, values.time || null, values.action || null, values.note || null, values.reason || null, values.outcome || null,
+      values.previousAction ?? null, values.date || null, values.time || null, values.action || null, values.note || null, values.reason || null, values.outcome || null,
       values.manager ? values.actorId : null, values.manager ? new Date() : null, values.requestKey]
   );
   return Number(result.insertId);
@@ -1484,6 +1558,9 @@ const ensureScheduleActor = async (connection, lead, user, requestedAssignmentId
   const assignmentId = policy.validateAssignmentId(requestedAssignmentId, "Sales assignment id");
   const assignment = await lockAssignment(connection, lead.id, assignmentId);
   policy.ensureCurrentSalesAssignment(lead, assignment, user.id, assignmentId);
+  if (!["assigned", "rework_requested"].includes(assignment.work_status)) throw new policy.LeadError("This assignment is not open for scheduling.", 409, "INVALID_TRANSITION");
+  const employee = await getActiveSalesEmployee(connection, user.id, true);
+  if (Number(assignment.department_id) !== Number(employee.department_id)) throw new policy.LeadError("This Sales assignment is no longer authorized.", 403, "FORBIDDEN");
   return assignment;
 };
 const insertScheduleNotice = async (connection, { lead, assignment, actorId, actorRole, scheduleId, scheduleEventId, type, message }) => {
@@ -1492,8 +1569,8 @@ const insertScheduleNotice = async (connection, { lead, assignment, actorId, act
   await notify(connection, { recipientId, actorId, leadId: lead.id, assignmentId: assignment.id, scheduleId, scheduleEventId, type, title: type === "lead_schedule_review" ? "Scheduled contact needs acknowledgement" : "Scheduled contact updated", message });
 };
 const validateNewContact = (body) => {
-  if (!["call", "visit"].includes(body.action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
-  return { action: body.action, ...validateScheduleDateTime(body.date, body.time), note: policy.cleanText(body.note, "Note", { max: 500 }) };
+  if (body.action !== undefined && body.action !== null) throw new policy.LeadError("Communication method is selected by the assigned Sales employee.", 400, "LEAD_INVALID", "action");
+  return { action: null, ...validateScheduleDateTime(body.date, body.time), note: policy.cleanText(body.note, "Note", { max: 500 }) };
 };
 // Shared by lead creation and the existing endpoint, using the caller's transaction.
 const createContact = async (connection, { lead, assignment, contact, user, requestKey }) => {
@@ -1502,47 +1579,82 @@ const createContact = async (connection, { lead, assignment, contact, user, requ
     [lead.id, assignment?.id || null, contact.action, contact.date, contact.time, contact.note || null, user.id, user.id]
   );
   const scheduleId = Number(created.insertId);
+  if (contact.action) await addActivity(connection, { leadId: lead.id, actorId: user.id, type: "schedule_method_changed", message: `Communication method selected: ${contactActionLabel(contact.action)}.`, metadata: { assignmentId: assignment?.id || null, scheduleId, oldValue: null, newValue: contact.action }, requestKey: `${requestKey}_method` });
   const eventId = await insertScheduleEvent(connection, { scheduleId, leadId: lead.id, assignmentId: assignment?.id || null, actorId: user.id, type: "created", ...contact, manager: user.role === "manager", requestKey });
-  await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: user.role === "manager" ? "lead_schedule_changed" : "lead_schedule_review", message: `${user.full_name || "A user"} scheduled a ${contactActionLabel(contact.action)} for ${lead.customer_name} on ${contact.date}${contact.time ? ` at ${contact.time}` : ""}.` });
+  await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: user.role === "employee" ? "lead_schedule_review" : "lead_schedule_changed", message: `${user.full_name || "A user"} scheduled a contact for ${lead.customer_name} on ${contact.date}${contact.time ? ` at ${contact.time}` : ""}.` });
+};
+const selectScheduleMethod = async (leadIdValue, scheduleIdValue, body, user, assignmentIdValue, requestKey) => {
+  policy.ensureEmployee(user); allowBodyFields(body, ["action", "expectedVersion"]);
+  const action = body.action;
+  if (!["call", "visit"].includes(action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
+  const leadId = policy.validateId(leadIdValue); const scheduleId = policy.validateId(scheduleIdValue, "Schedule id");
+  const assignmentId = policy.validateAssignmentId(assignmentIdValue, "Sales assignment id");
+  return withTransaction(async (connection) => {
+    const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
+    const employee = await getActiveSalesEmployee(connection, user.id, true);
+    const assignment = await lockAssignment(connection, leadId, assignmentId);
+    policy.ensureCurrentSalesAssignment(lead, assignment, user.id, assignmentId);
+    if (!["assigned", "rework_requested"].includes(assignment.work_status)) throw new policy.LeadError("This assignment is not open for scheduling.", 409, "INVALID_TRANSITION");
+    if (Number(assignment.department_id) !== Number(employee.department_id)) throw new policy.LeadError("This Sales assignment is no longer authorized.", 403, "FORBIDDEN");
+    if (!["Pending", "Follow-up"].includes(lead.status)) throw new policy.LeadError("This schedule is not open for Sales updates.", 409, "INVALID_TRANSITION");
+    await ensureUnusedScheduleRequest(connection, requestKey);
+    const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE id = ? AND lead_id = ? LIMIT 1 FOR UPDATE", [scheduleId, leadId]);
+    const current = rows[0];
+    if (!current || current.status !== "pending" || Number(current.assignment_id) !== assignmentId) throw new policy.LeadError("This schedule is no longer pending on your active assignment.", 409, "STALE_SCHEDULE");
+    if (Number(body.expectedVersion) !== Number(current.version)) throw new policy.LeadError("This schedule changed. Refresh before selecting the method.", 409, "STALE_SCHEDULE");
+    if (current.action === action) throw new policy.LeadError("This method is already selected.", 409, "NO_CHANGE");
+    await connection.query("UPDATE lead_sales_followups SET action = ?, updated_by_user_id = ?, version = version + 1 WHERE id = ? AND version = ?", [action, user.id, scheduleId, current.version]);
+    const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId, actorId: user.id, type: "changed", previousDate: String(current.scheduled_date).slice(0, 10), previousTime: current.scheduled_time, date: String(current.scheduled_date).slice(0, 10), time: current.scheduled_time, action, previousAction: current.action || "undecided", note: current.note, requestKey });
+    await addActivity(connection, { leadId, actorId: user.id, type: "schedule_method_changed", message: `Communication method changed from ${current.action === "call" ? "Call" : current.action === "visit" ? "Visit" : "Not selected"} to ${contactActionLabel(action)}.`, metadata: { assignmentId, scheduleId, oldValue: current.action || null, newValue: action }, requestKey: `${requestKey}_activity` });
+    await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: "lead_schedule_review", message: `${user.full_name || "A Sales employee"} selected ${contactActionLabel(action)} for the scheduled contact on ${String(current.scheduled_date).slice(0, 10)}.` });
+    await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
+    return { lead: employeeLeadView(await loadLeadDetail(connection, leadId), user.id), schedules: await loadLeadSchedules(connection, leadId, [assignmentId]) };
+  });
 };
 const scheduleLeadFollowup = async (leadIdValue, body, user, assignmentIdValue, requestKey, scheduleIdValue = null) => {
   allowBodyFields(body, ["assignmentId", "action", "date", "time", "note", "reason", "expectedVersion"]);
   const leadId = policy.validateId(leadIdValue);
   const dateTime = validateScheduleDateTime(body.date, body.time);
-  const action = body.action;
-  if (!["call", "visit", ...(scheduleIdValue !== null ? ["follow-up"] : [])].includes(action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
   const note = policy.cleanText(body.note, "Note", { max: 500 });
   const reason = policy.cleanText(body.reason, "Reason", { max: 500 });
   const scheduleId = scheduleIdValue === null ? null : policy.validateId(scheduleIdValue, "Schedule id");
   return withTransaction(async (connection) => {
     const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
+    const employeeActor = user.role === "employee";
+    if (!employeeActor && Object.hasOwn(body, "action")) throw new policy.LeadError("Managers schedule a date; only the assigned Sales employee selects Call or Visit.", 403, "FORBIDDEN", "action");
+    if (employeeActor && !["call", "visit"].includes(body.action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
     if (!["Pending", "Follow-up"].includes(lead.status)) throw new policy.LeadError(`Scheduled contacts are available only while the lead is Pending or ${leadStatusLabel("Follow-up")}.`, 409, "INVALID_TRANSITION");
-    const assignment = await ensureScheduleActor(connection, lead, user, user.role === "employee" ? assignmentIdValue : (body.assignmentId ?? assignmentIdValue));
+    if (user.role !== "manager" && !employeeActor) throw new policy.LeadError("Sales scheduling access is required.", 403, "FORBIDDEN");
+    const assignment = await ensureScheduleActor(connection, lead, user, employeeActor ? assignmentIdValue : body.assignmentId ?? assignmentIdValue);
+    if (employeeActor && !["assigned", "rework_requested"].includes(assignment.work_status)) throw new policy.LeadError("This assignment is not open for scheduling.", 409, "INVALID_TRANSITION");
     await ensureUnusedScheduleRequest(connection, requestKey);
     if (scheduleId === null) {
       const [existing] = await connection.query("SELECT id FROM lead_sales_followups WHERE lead_id = ? AND status = 'pending' AND (assignment_id <=> ?) LIMIT 1 FOR UPDATE", [leadId, assignment?.id || null]);
       if (existing.length) throw new policy.LeadError("A pending appointment already exists. Edit it or complete it first.", 409, "PENDING_SCHEDULE_EXISTS");
-      await createContact(connection, { lead, assignment, contact: { action, ...dateTime, note }, user, requestKey });
+      await createContact(connection, { lead, assignment, contact: { action: employeeActor ? body.action : null, ...dateTime, note }, user, requestKey });
     } else {
       const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE id = ? AND lead_id = ? LIMIT 1 FOR UPDATE", [scheduleId, leadId]);
       if (!rows.length || rows[0].status !== "pending") throw new policy.LeadError("This appointment is no longer pending.", 409, "STALE_SCHEDULE");
       const current = rows[0];
-      if (action === "follow-up" && current.action !== "follow-up") throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
       if (Number(body.expectedVersion) !== Number(current.version)) throw new policy.LeadError("This appointment changed. Refresh the schedule before saving.", 409, "STALE_SCHEDULE");
-      if (Number(current.assignment_id) !== Number(assignment?.id || 0)) throw new policy.LeadError("This appointment belongs to another assignment.", 403, "FORBIDDEN");
+      if ((current.assignment_id == null) !== (assignment == null) || (current.assignment_id != null && Number(current.assignment_id) !== Number(assignment?.id))) throw new policy.LeadError("This appointment belongs to another assignment.", 403, "FORBIDDEN");
       const dateChanged = String(current.scheduled_date).slice(0, 10) !== dateTime.date || (current.scheduled_time ? String(current.scheduled_time).slice(0, 5) : null) !== dateTime.time;
       if (dateChanged && !reason) throw new policy.LeadError("Add a short reason for changing the appointment date or time.", 400, "LEAD_INVALID", "reason");
-      if (!dateChanged && action === current.action && note === (current.note || "")) throw new policy.LeadError("No appointment changes were made.", 409, "NO_CHANGE");
-      await connection.query("UPDATE lead_sales_followups SET action = ?, scheduled_date = ?, scheduled_time = ?, note = ?, updated_by_user_id = ?, version = version + 1 WHERE id = ?", [action, dateTime.date, dateTime.time, note || null, user.id, scheduleId]);
-      const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment?.id || null, actorId: user.id, type: dateChanged ? "changed" : "changed", previousDate: String(current.scheduled_date).slice(0, 10), previousTime: current.scheduled_time, date: dateTime.date, time: dateTime.time, action, note, reason: reason || null, manager: user.role === "manager", requestKey });
-      await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: user.role === "manager" ? "lead_schedule_changed" : "lead_schedule_review", message: `${user.full_name || "A user"} changed the ${contactActionLabel(action)} for ${lead.customer_name} to ${dateTime.date}${dateTime.time ? ` at ${dateTime.time}` : ""}${reason ? `. Reason: ${reason}` : ""}.` });
+      const action = employeeActor ? body.action : current.action;
+      const methodChanged = action !== current.action;
+      if (!dateChanged && !methodChanged && note === (current.note || "")) throw new policy.LeadError("No appointment changes were made.", 409, "NO_CHANGE");
+      await connection.query("UPDATE lead_sales_followups SET scheduled_date = ?, scheduled_time = ?, note = ?, action = ?, updated_by_user_id = ?, version = version + 1 WHERE id = ?", [dateTime.date, dateTime.time, note || null, action, user.id, scheduleId]);
+      const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment?.id || null, actorId: user.id, type: "changed", previousDate: String(current.scheduled_date).slice(0, 10), previousTime: current.scheduled_time, date: dateTime.date, time: dateTime.time, action, previousAction: current.action || "undecided", note, reason: reason || null, manager: !employeeActor, requestKey });
+      if (methodChanged) await addActivity(connection, { leadId, actorId: user.id, type: "schedule_method_changed", message: `Communication method changed to ${contactActionLabel(action)}.`, metadata: { assignmentId: assignment?.id || null, scheduleId, oldValue: current.action || null, newValue: action }, requestKey: `${requestKey}_method` });
+      await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: employeeActor ? "lead_schedule_review" : "lead_schedule_changed", message: `${user.full_name || "A user"} changed the scheduled date for ${lead.customer_name} to ${dateTime.date}${dateTime.time ? ` at ${dateTime.time}` : ""}${reason ? `. Reason: ${reason}` : ""}.` });
     }
     await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
-    return { lead: await loadLeadDetail(connection, leadId), schedules: await loadLeadSchedules(connection, leadId) };
+    const updated = await loadLeadDetail(connection, leadId);
+    return { lead: employeeActor ? employeeLeadView(updated, user.id) : updated, schedules: await loadLeadSchedules(connection, leadId, employeeActor ? [assignment.id] : undefined) };
   });
 };
 const completeSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, assignmentIdValue, requestKey) => {
-  policy.ensureEmployee(user); allowBodyFields(body, ["outcome"]);
+  policy.ensureEmployee(user); allowBodyFields(body, ["outcome", "expectedVersion"]);
   const leadId = policy.validateId(leadIdValue); const scheduleId = policy.validateId(scheduleIdValue, "Schedule id");
   const outcome = policy.cleanText(body.outcome, "Outcome", { required: true, max: 1000 });
   return withTransaction(async (connection) => {
@@ -1551,11 +1663,14 @@ const completeSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, a
     const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE id = ? AND lead_id = ? LIMIT 1 FOR UPDATE", [scheduleId, leadId]);
     const current = rows[0];
     if (!current || current.status !== "pending" || Number(current.assignment_id) !== Number(assignment.id)) throw new policy.LeadError("This appointment is no longer pending on your active assignment.", 409, "STALE_SCHEDULE");
+    const expectedVersion = Number(body.expectedVersion);
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new policy.LeadError("This appointment changed. Refresh before recording the outcome.", 409, "STALE_SCHEDULE");
+    if (Number(expectedVersion) !== Number(current.version)) throw new policy.LeadError("This appointment changed. Refresh before recording the outcome.", 409, "STALE_SCHEDULE");
     await connection.query("UPDATE lead_sales_followups SET status = 'completed', completed_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, scheduleId]);
     const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment.id, actorId: user.id, type: "outcome", previousDate: current.scheduled_date, previousTime: current.scheduled_time, date: current.scheduled_date, time: current.scheduled_time, action: current.action, note: current.note, outcome, requestKey });
     await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
     await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: assignment.id, scheduleId, scheduleEventId: eventId, type: "lead_schedule_review", title: "Contact outcome needs acknowledgement", message: `${user.full_name || "An employee"} recorded a follow-up outcome for ${lead.customer_name}: ${outcome}` });
-    return { lead: await loadLeadDetail(connection, leadId), schedules: await loadLeadSchedules(connection, leadId) };
+    return { lead: employeeLeadView(await loadLeadDetail(connection, leadId), user.id), schedules: await loadLeadSchedules(connection, leadId, [assignment.id]) };
   });
 };
 const cancelSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, requestKey) => {
@@ -1602,6 +1717,10 @@ const acknowledgeSalesFollowupEvent = async (leadIdValue, eventIdValue, user, re
 };
 const listSalesSchedules = async (query, user) => {
   if (!["manager", "employee"].includes(user?.role)) throw new policy.LeadError("You do not have permission to access Sales schedules.", 403, "FORBIDDEN");
+  if (user.role === "employee") {
+    try { await getActiveSalesEmployee(db.promise(), user.id); }
+    catch { throw new policy.LeadError("Sales employee access is required.", 403, "FORBIDDEN"); }
+  }
   const page = Number(query.page ?? 1); const pageSize = Number(query.pageSize ?? 10);
   if (!Number.isSafeInteger(page) || page < 1 || ![10, 25, 50].includes(pageSize)) throw new policy.LeadError("Invalid pagination values.");
   const bucket = query.bucket || "all";
@@ -1641,19 +1760,23 @@ const getLeadSchedules = async (leadIdValue, user, assignmentIdValue = null) => 
   const leadId = policy.validateId(leadIdValue);
   if (user?.role === "manager") { requireManager(user); return withTransaction((connection) => loadLeadSchedules(connection, leadId)); }
   policy.ensureEmployee(user);
+  let employee;
+  try { employee = await getActiveSalesEmployee(db.promise(), user.id); }
+  catch { throw new policy.LeadError("Sales employee access is required.", 403, "FORBIDDEN"); }
   const assignmentId = policy.validateAssignmentId(assignmentIdValue, "Sales assignment id");
   return withTransaction(async (connection) => {
     const lead = await lockLead(connection, leadId); const assignment = await lockAssignment(connection, leadId, assignmentId);
     policy.ensureCurrentSalesAssignment(lead, assignment, user.id, assignmentId);
+    if (Number(assignment.department_id) !== Number(employee.department_id)) throw new policy.LeadError("This Sales assignment is no longer authorized.", 403, "FORBIDDEN");
     return loadLeadSchedules(connection, leadId, [assignmentId]);
   });
 };
 
 module.exports = {
-  createLead, listLeads, getLead, listLeadExecutionAssignments, listMyLeads, listMyAssignmentHistory, listMyAssignmentHistoryForExport, getMyAssignmentHistory, submitEmployeeUpdate, reviewEmployeeUpdate, setManagerLeadStatus, getSalesAssignees, getLeadAssignees, getLeadSourceMembers,
+  createLead, listLeads, getLead, listLeadExecutionAssignments, listMyLeads, listMyAssignmentHistory, listMyAssignmentHistoryForExport, getMyAssignmentHistory, submitEmployeeUpdate, saveEmployeeProgressRemark, reviewEmployeeUpdate, setManagerLeadStatus, getSalesAssignees, getLeadAssignees, getLeadSourceMembers,
   getExecutionAssignees, getLeadAssigneeName, updateBusinessDetails, assignSalesLead, returnFinalToSales,
   assignExecution,
   reviewExecutionAssignment,
   completeLead, deleteLead,
-  listSalesSchedules, getLeadSchedules, scheduleLeadFollowup, completeSalesFollowup, cancelSalesFollowup, acknowledgeSalesFollowupEvent,
+  listSalesSchedules, getLeadSchedules, scheduleLeadFollowup, selectScheduleMethod, completeSalesFollowup, cancelSalesFollowup, acknowledgeSalesFollowupEvent,
 };

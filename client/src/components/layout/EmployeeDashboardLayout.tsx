@@ -1,9 +1,5 @@
 import { useState } from "react";
 
-import {
-    AnimatePresence,
-    motion,
-} from "framer-motion";
 
 import type { ReactNode } from "react";
 
@@ -32,27 +28,23 @@ export default function EmployeeDashboardLayout({
 
     return (
         <div className="app-shell min-h-screen w-full bg-[#F8FAFC]">
-            <AnimatePresence>
                 {sidebarOpen ? (
-                    <motion.button
+                    <button
                         type="button"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
                         onClick={closeSidebar}
                         aria-label="Close sidebar"
-                        className="fixed inset-0 z-40 h-full w-full bg-[#0F172A]/40 lg:hidden"
+                        className="fixed inset-0 z-40 h-full w-full bg-[#0F172A]/40 lg:hidden" title="Close sidebar"
                     />
                 ) : null}
-            </AnimatePresence>
 
             <EmployeeSidebar
                 isOpen={sidebarOpen}
                 onClose={closeSidebar}
             />
 
-            <div className="lg:pl-[260px]">
+            <div className="app-content">
                 <EmployeeNavbar
+                    sidebarOpen={sidebarOpen}
                     key={employeeId}
                     onMenuClick={() =>
                         setSidebarOpen(true)

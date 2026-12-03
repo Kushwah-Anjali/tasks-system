@@ -1,3 +1,4 @@
+import TableScroll from "../ui/TableScroll";
 import TaskStatusBadge from "./TaskStatusBadge";
 
 import type { Task } from "../../types/task";
@@ -30,8 +31,8 @@ export default function EmployeeTaskTable({
     onView,
 }: EmployeeTaskTableProps) {
     return (
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
-            <div className="overflow-x-auto">
+        <div className="app-glass rounded-2xl border border-[#E2E8F0]  ">
+            <TableScroll label="Employee Task Table" className="">
                 <table className="app-table w-full min-w-[720px] text-left">
                     <thead>
                         <tr className="border-b border-[#E2E8F0]">
@@ -112,7 +113,7 @@ export default function EmployeeTaskTable({
                                             onClick={() =>
                                                 onView(task)
                                             }
-                                            className="rounded-lg px-3 py-1.5 text-sm font-semibold text-[#2563EB] transition-colors hover:bg-[#2563EB]/10"
+                                            className="rounded-lg px-3 py-1.5 text-sm font-semibold text-[#2563EB] transition-colors hover:bg-blue-700/10"
                                         >
                                             View
                                         </button>
@@ -122,7 +123,7 @@ export default function EmployeeTaskTable({
                         )}
                     </tbody>
                 </table>
-            </div>
+            </TableScroll>
         </div>
     );
 }

@@ -1,4 +1,5 @@
-import { ClipboardList } from "lucide-react";
+import { ClipboardList } from "../components/ui/icons";
+import { Briefcase } from "@phosphor-icons/react";
 
 import StatsCard from "../components/dashboard/StatsCard";
 import WelcomeCard from "../components/dashboard/WelcomeCard";
@@ -30,6 +31,14 @@ export default function EmployeeDashboard() {
                         icon={<ClipboardList className="h-4 w-4" />}
                         tone="blue"
                         action={{ label: "View My Tasks", to: "/employee-tasks" }}
+                    />
+                </div>
+                <div className="col-span-2 md:col-span-1">
+                    <StatsCard
+                        label="My Leads"
+                        icon={<Briefcase className="h-4 w-4" />}
+                        tone="blue"
+                        action={{ label: "View My Leads", to: "/employee-leads" }}
                     />
                 </div>
             </div>

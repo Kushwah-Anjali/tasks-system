@@ -1,5 +1,4 @@
 import {
-    useEffect,
     useState,
 } from "react";
 
@@ -36,7 +35,7 @@ const formatDate = (
     });
 };
 
-export default function TaskDetailsModal({
+function TaskDetailsForm({
     task,
     onClose,
     onUpdated,
@@ -47,11 +46,6 @@ export default function TaskDetailsModal({
     const [errorMessage, setErrorMessage] =
         useState("");
 
-    useEffect(() => {
-        if (!task) return;
-
-        setErrorMessage("");
-    }, [task]);
 
     if (!task) return null;
 
@@ -144,7 +138,7 @@ export default function TaskDetailsModal({
                             cannotUpdate ||
                             isSubmitting
                         }
-                        className="h-11 rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
+                        className="h-11 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                         {isSubmitting
                             ? "Submitting..."
@@ -154,4 +148,8 @@ export default function TaskDetailsModal({
             </div>
         </Modal>
     );
+}
+export default function TaskDetailsModal(props: TaskDetailsModalProps) {
+  if (!props.task) return null;
+  return <TaskDetailsForm key={props.task.id} {...props} />;
 }

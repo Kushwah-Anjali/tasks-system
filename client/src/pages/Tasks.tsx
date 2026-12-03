@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isAxiosError } from "axios";
-import { Plus } from "lucide-react";
+import { Plus } from "../components/ui/icons";
 import type { SortingState } from "@tanstack/react-table";
 
 import DashboardLayout from "../components/layout/DashboardLayout";
@@ -298,13 +298,13 @@ export default function Tasks() {
                 <button
                     type="button"
                     onClick={() => { setEditingTask(null); setIsModalOpen(true); }}
-                    className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#1D4ED8]"
+                    className="flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-800"
                 >
                     <Plus className="h-4 w-4" strokeWidth={2.5} /> Create Task
                 </button>
             </div>
 
-            <div className="mb-5 flex w-full max-w-xl items-center overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1" role="tablist" aria-label="Task scope">
+            <div className="app-glass mb-5 flex w-full max-w-xl items-center overflow-x-auto rounded-xl border border-[#E2E8F0]  p-1" role="tablist" aria-label="Task scope">
                 {([
                     ["all", "All Team Tasks"],
                     ["assigned", `Assigned to Me (${assignedTaskCount})`],
@@ -351,7 +351,7 @@ export default function Tasks() {
                 />
 
                 {isLoading ? (
-                    <div className="rounded-2xl border border-[#E2E8F0] bg-white p-8 text-center text-sm text-[#64748B]">Loading tasks...</div>
+                    <div className="app-glass rounded-2xl border border-[#E2E8F0]  p-8 text-center text-sm text-[#64748B]">Loading tasks...</div>
                 ) : message?.type === "error" && tasks.length === 0 ? (
                     <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-700">{message.text}</div>
                 ) : (

@@ -1,3 +1,4 @@
+import TableScroll from "../ui/TableScroll";
 import { useCallback, useMemo, useState } from "react";
 import Swal from "sweetalert2";
 import { Link } from "react-router-dom";
@@ -11,7 +12,7 @@ import {
     Pencil,
     Trash2,
     X,
-} from "lucide-react";
+} from "../ui/icons";
 import {
     flexRender,
     getCoreRowModel,
@@ -243,7 +244,7 @@ export default function TaskTable({
                                 type="button"
                                 onClick={() => onTaskEdit(task)}
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-blue-50/50 px-3 py-2 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50"
-                                aria-label={`Edit ${task.title}`}
+                                aria-label={`Edit ${task.title}`} title={`Edit ${task.title}`}
                             >
                                 <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
                             </button>
@@ -253,7 +254,7 @@ export default function TaskTable({
                             disabled={deletingTaskId !== null}
                             onClick={() => void handleDelete(task)}
                             className="inline-flex items-center gap-2 rounded-lg border border-red-100 bg-red-50/50 px-3 py-2 text-sm font-semibold text-[#DC2626] transition-colors hover:bg-red-50 disabled:cursor-wait disabled:opacity-50"
-                            aria-label={`Delete ${task.title}`}
+                            aria-label={`Delete ${task.title}`} title={`Delete ${task.title}`}
                         >
                             <Trash2 className="h-4 w-4" aria-hidden="true" />
                             {deletingTaskId === task.id ? "Deleting..." : "Delete"}
@@ -295,8 +296,8 @@ export default function TaskTable({
     const lastResult = Math.min((pageIndex + 1) * pageSize, totalCount);
 
     return (
-        <section className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm" aria-label="Task results">
-            <div className="overflow-x-auto">
+        <section className="app-glass overflow-hidden rounded-2xl border border-[#E2E8F0]  " aria-label="Task results">
+            <TableScroll label="Task Table" className="">
                 <table className="app-table w-full min-w-[1120px] text-left">
                     <thead>
                         {table.getHeaderGroups().map((headerGroup) => (
@@ -328,7 +329,7 @@ export default function TaskTable({
                         ))}
                     </tbody>
                 </table>
-            </div>
+            </TableScroll>
 
             <div className="flex flex-col gap-3 border-t border-[#E2E8F0] px-4 py-4 text-sm text-[#64748B] sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

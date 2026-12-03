@@ -260,7 +260,7 @@ export default function AttendanceManagement() {
                     </div>
                 ) : null}
 
-                <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+                <div className="app-glass rounded-xl border border-slate-200  px-5 py-4">
                     <h2 className="text-lg font-semibold text-slate-800">Daily attendance</h2>
                     <p className="mt-1 text-sm text-slate-600">{canEdit ? "Choose a status, mark late arrivals separately, then save each employee row." : "Attendance status and late arrivals are shown separately for the selected date."}</p>
                 </div>

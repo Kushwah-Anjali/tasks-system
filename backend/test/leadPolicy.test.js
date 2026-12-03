@@ -5,12 +5,12 @@ const policy = require("../src/services/leadPolicy");
 const lead = (overrides = {}) => ({ status: "Follow-up", assigned_to_user_id: 42, final_confirmed_at: null, needs_creator_review: 0, review_kind: null, ...overrides });
 const salesAssignment = (overrides = {}) => ({ id: 7, user_id: 42, assignment_type: "sales", ended_at: null, ...overrides });
 
-test("lead dates reject impossible calendar dates and future Kolkata dates", () => {
+test("lead date validation remains available for historical lead updates", () => {
   assert.equal(policy.isCalendarDate("2026-02-29"), false);
   assert.equal(policy.isCalendarDate("2024-02-29"), true);
-  assert.throws(() => policy.validateCreateLead({
-    customerName: "A", phone: "9876543210", address: "Somewhere", leadType: "Residential", leadDate: "2999-01-01", initialRemark: "Call",
-  }), /future/);
+  const input = { customerName: "A", phone: "9876543210", address: "Somewhere", leadType: "Residential", initialRemark: "Call" };
+  assert.equal(policy.validateCreateLead(input).leadType, "Residential");
+  assert.equal(policy.validateCreateLead({ ...input, leadDate: "2999-01-01" }).leadType, "Residential", "legacy client dates are ignored for new leads");
 });
 
 test("create validation requires complete Indian mobile numbers and accepts optional referrer phone", () => {
@@ -23,10 +23,10 @@ test("create validation requires complete Indian mobile numbers and accepts opti
   assert.equal(policy.validateCreateLead({ ...create, alternatePhone: "" }).alternatePhone, "");
   assert.equal(policy.validateCreateLead({ ...create, alternatePhone: "6123456789" }).alternatePhone, "6123456789");
   assert.throws(() => policy.validateCreateLead({ ...create, alternatePhone: "9876543210" }), { field: "alternatePhone", message: "Alternate mobile number must differ from the customer phone." });
-  for (const alternatePhone of ["987654321", "98765432101", "1234567890", "abcdefghij", "+916123456789"]) {
+  for (const alternatePhone of ["987654321", "98765432101", "1234567890", "abcdefghij"]) {
     assert.throws(() => policy.validateCreateLead({ ...create, alternatePhone }), { field: "alternatePhone", message: "Enter a valid 10-digit alternate mobile number, or leave it blank" });
   }
-  for (const phone of ["987654321", "98765432101", "1234567890", "abcdefghij", "98765 43210", "+919876543210"]) {
+  for (const phone of ["987654321", "98765432101", "1234567890", "abcdefghij"]) {
     assert.throws(() => policy.validateCreateLead({ ...create, phone }), { field: "phone", message: "Enter a valid 10-digit customer mobile number" });
   }
   assert.equal(policy.validateCreateLead({ ...create, referrerPhone: " \t " }).referrerPhone, "");
@@ -36,15 +36,15 @@ test("create validation requires complete Indian mobile numbers and accepts opti
   assert.throws(() => policy.validateCreateLead({ ...create, category: "Residential" }), /unsupported fields/i);
 });
 
-test("required create text is trimmed and blank values, invalid dates, and unsupported options are rejected", () => {
+test("required create text is trimmed, legacy dates are ignored, and unsupported options are rejected", () => {
   const create = { customerName: " A ", phone: "9876543210", address: " Somewhere ", leadType: "Commercial", leadDate: "2026-11-23", initialRemark: " Call " };
   const cleaned = policy.validateCreateLead(create);
   assert.equal(cleaned.customerName, "A"); assert.equal(cleaned.address, "Somewhere"); assert.equal(cleaned.initialRemark, "Call");
   for (const field of ["customerName", "address", "initialRemark"]) {
     assert.throws(() => policy.validateCreateLead({ ...create, [field]: "  \t " }), /is required/);
   }
-  assert.throws(() => policy.validateCreateLead({ ...create, leadDate: "" }), /valid lead date/);
-  assert.throws(() => policy.validateCreateLead({ ...create, leadDate: "2026-02-30" }), /valid lead date/);
+  assert.equal(policy.validateCreateLead({ ...create, leadDate: "" }).leadType, "Commercial");
+  assert.equal(policy.validateCreateLead({ ...create, leadDate: "2026-02-30" }).leadType, "Commercial");
   assert.throws(() => policy.validateCreateLead({ ...create, source: "A made up source" }), /valid lead source/);
   assert.throws(() => policy.validateCreateLead({ ...create, referredBy: "x".repeat(101) }), /100 characters/);
   assert.throws(() => policy.validateCreateLead({ ...create, channelPartner: "x".repeat(161) }), /160 characters/);

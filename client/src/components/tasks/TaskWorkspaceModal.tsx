@@ -2,7 +2,6 @@ import TaskStatusBadge, { ResponseStatusBadge as AssignmentStatusBadge } from ".
 import { TaskAgingBadge, TaskPriorityBadge } from "./TaskIndicators";
 import { TaskOverviewField, TaskOverviewGrid } from "./TaskOverviewGrid";
 import {
-    useEffect,
     useMemo,
     useState,
 } from "react";
@@ -156,7 +155,7 @@ const getAssignmentLabel = (
 // Component
 // =====================================
 
-export default function TaskWorkspaceModal({
+function TaskWorkspaceForm({
     mode,
     task,
     assignees,
@@ -172,17 +171,17 @@ export default function TaskWorkspaceModal({
     const [
         title,
         setTitle,
-    ] = useState("");
+    ] = useState(mode === "edit" ? task?.title || "" : "");
 
     const [
         assignedTo,
         setAssignedTo,
-    ] = useState("");
+    ] = useState(mode === "edit" && task ? String(task.assigned_to) : "");
 
     const [
         dueDate,
         setDueDate,
-    ] = useState("");
+    ] = useState(mode === "edit" ? task?.due_date?.slice(0, 10) || "" : "");
 
 
     // ---------------------------------
@@ -226,7 +225,7 @@ export default function TaskWorkspaceModal({
     const [
         reviewNote,
         setReviewNote,
-    ] = useState("");
+    ] = useState(task?.review_note || "");
 
 
     // ---------------------------------
@@ -248,71 +247,7 @@ export default function TaskWorkspaceModal({
     // Reset form when modal changes
     // =====================================
 
-    useEffect(() => {
-        setErrorMessage("");
-        setIsSaving(false);
 
-        if (
-            mode === "create"
-        ) {
-            setTitle("");
-            setAssignedTo("");
-            setDueDate("");
-        }
-
-
-        if (
-            mode === "edit" &&
-            task
-        ) {
-            setTitle(
-                task.title
-            );
-
-            setAssignedTo(
-                String(
-                    task.assigned_to
-                )
-            );
-
-            setDueDate(
-                task.due_date?.slice(0, 10) || ""
-            );
-        }
-
-
-        if (
-            mode === "reject"
-        ) {
-            setRejectionReason("");
-        }
-
-
-        if (
-            mode === "handoff"
-        ) {
-            setHandoffTo("");
-            setHandoffNote("");
-        }
-
-
-        if (
-            mode === "review"
-        ) {
-            setReviewAction(
-                "completed"
-            );
-
-            setReviewNote(
-                task?.review_note ||
-                ""
-            );
-        }
-
-    }, [
-        mode,
-        task,
-    ]);
 
 
     // =====================================
@@ -1140,7 +1075,7 @@ export default function TaskWorkspaceModal({
                                 onClick={() =>
                                     void handleSubmit()
                                 }
-                                className="w-full rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
+                                className="w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 {
                                     isSaving
@@ -1495,7 +1430,7 @@ function ModalButtons({
                 className={`rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
                     danger
                         ? "bg-red-600 hover:bg-red-700"
-                        : "bg-[#2563EB] hover:bg-[#1D4ED8]"
+                        : "bg-blue-700 hover:bg-blue-800"
                 }`}
             >
                 {
@@ -1505,4 +1440,9 @@ function ModalButtons({
 
         </div>
     );
+}
+
+export default function TaskWorkspaceModal(props: TaskWorkspaceModalProps) {
+  if (!props.mode) return null;
+  return <TaskWorkspaceForm key={`${props.mode}:${props.task?.id || "new"}`} {...props} />;
 }

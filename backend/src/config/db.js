@@ -1,4 +1,15 @@
 const mysql = require("mysql2");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const sslCaPath = process.env.DB_SSL_CA_PATH?.trim();
+const ssl = sslCaPath
+  ? {
+      ca: fs.readFileSync(path.resolve(sslCaPath)),
+      rejectUnauthorized: true,
+      verifyIdentity: true,
+    }
+  : undefined;
 
 const db = mysql.createPool({
   host: process.env.DB_HOST,
@@ -14,6 +25,7 @@ const db = mysql.createPool({
 
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
+  ...(ssl ? { ssl } : {}),
 });
 
 console.log("✅ MySQL Pool Created");

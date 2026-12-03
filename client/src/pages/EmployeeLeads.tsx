@@ -20,8 +20,8 @@ const cellStyle: React.CSSProperties = { width: COLUMN_WIDTH, minWidth: COLUMN_W
 const workLabels: Record<string, string> = {
   assigned: "In progress",
   submitted: "Awaiting review",
-  rework_requested: "Changes requested",
-  approved: "Approved",
+  rework_requested: "Reassignment instructions",
+  approved: "Acknowledged",
   ended: "Ended",
 };
 const workStatusClass: Record<string, string> = {
@@ -67,17 +67,16 @@ export default function EmployeeLeads() {
     sortBy: (sort.id || "customerName") as EmployeeLeadListQuery["sortBy"],
     sortDirection: sort.desc ? "desc" : "asc",
   }), [leadType, pageIndex, pageSize, search, sort.desc, sort.id]);
-  const queryKey = useMemo(() => JSON.stringify({ query, refreshKey }), [query, refreshKey]);
+  const queryKey = useMemo(() => JSON.stringify({ query, refreshKey, tab }), [query, refreshKey, tab]);
   useEffect(() => {
     let active = true;
-    Promise.all([listMyLeads(query), listMyAssignmentHistory(query)])
-      .then(([activeRows, historyRows]) => {
+    (tab === "current" ? listMyLeads(query) : listMyAssignmentHistory(query))
+      .then((visibleResult) => {
         if (active) {
-          const visibleResult = tab === "current" ? activeRows : historyRows;
           const lastValidPage = Math.max(0, Math.ceil(visibleResult.total / pageSize) - 1);
           if (pageIndex > lastValidPage) { setPageIndex(lastValidPage); return; }
-          setCurrent(activeRows);
-          setHistory(historyRows);
+          if (tab === "current") setCurrent(visibleResult);
+          else setHistory(visibleResult);
           setError("");
         }
       })
@@ -111,12 +110,15 @@ export default function EmployeeLeads() {
     { accessorKey: "address", header: "Address", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Address" /> },
     { accessorKey: "leadType", header: "Lead type", cell: ({ getValue }) => <div className="lead-cell-content">{String(getValue() || "Not specified")}</div> },
     { accessorKey: "createdBy", header: "Created by", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Created by" /> },
-    { accessorKey: "assignedTo", header: "Assigned to", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Assigned to" /> },
+    { accessorKey: "assignedTo", header: "Assigned to", cell: ({ row }) => <div className="lead-cell-content"><span className="block font-semibold">{row.original.assignedTo || "Unassigned"}</span>{row.original.assignmentDate && <span className="block text-xs text-slate-500">Assigned {formatLeadDate(timestampKolkataDate(row.original.assignmentDate))}</span>}{row.original.pendingSchedules.map((schedule) => <span key={schedule.id} className="mt-1 block text-xs font-semibold text-blue-900">Scheduled · {formatLeadDate(schedule.date)}</span>)}</div> },
+    ...(user?.department?.trim().toLowerCase() === "sales" ? [{ id: "scheduledDate", accessorFn: (row: EmployeeLeadListRow) => row.pendingSchedules.map(schedule => schedule.date).sort()[0] || "", header: "Scheduled date", cell: ({ row }: { row: { original: EmployeeLeadListRow } }) => <div className="lead-cell-content">{row.original.pendingSchedules.map(schedule => <span key={schedule.id} className="block">{formatLeadDate(schedule.date)}</span>)}</div> }] : []),
     {
       accessorKey: "myAssignment",
       header: "My assignment",
       cell: ({ row }) => <div className="lead-cell-content">
         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${statusClass(row.original)}`}>{statusText(row.original)}</span>
+        {row.original.status === "On Hold" && <span className="mt-1 block text-xs font-semibold text-amber-900">Lead on hold · work paused</span>}
+        {row.original.status === "Cancelled" && <span className="mt-1 block text-xs font-semibold text-rose-800">Lead cancelled</span>}
       </div>,
     },
     { accessorKey: "latestRemark", header: "Latest remark", cell: ({ getValue }) => <LeadTextPreview text={String(getValue() || "")} label="Latest remark" /> },
@@ -142,7 +144,7 @@ export default function EmployeeLeads() {
         </div>;
       },
     },
-  ], []);
+  ], [user?.department]);
   const table = useReactTable({
     data: rows,
     columns,
@@ -172,13 +174,13 @@ export default function EmployeeLeads() {
     <main className="mx-auto min-w-0 max-w-[1500px] space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 id="employee-leads-heading" tabIndex={-1} className="text-2xl font-bold text-slate-900">My Leads</h1><p className="mt-1 text-sm text-slate-600">Your assigned leads and work history.</p></div>
-        <Link to="/employee-leads/scheduled" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700">Scheduled Leads</Link>
+        {user?.department?.trim().toLowerCase() === "sales" && <Link to="/employee-leads/scheduled" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700">Scheduled Leads</Link>}
       </header>
       <div role="tablist" aria-label="My Leads" className="flex gap-2 border-b border-slate-200">
         <button id="current-assignments-tab" role="tab" aria-selected={tab === "current"} onClick={() => { setTab("current"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "current" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>Current Assignments <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{current?.count ?? 0}</span></button>
         <button id="my-history-tab" role="tab" aria-selected={tab === "history"} onClick={() => { setTab("history"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "history" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>My History <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{history?.count ?? 0}</span></button>
       </div>
-      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4" aria-label="Assignment filters">
+      <section className="app-glass rounded-xl border border-slate-200  p-3  sm:p-4" aria-label="Assignment filters">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block min-w-0 max-w-md flex-1 text-sm font-medium text-slate-700">Search {tab === "current" ? "current assignments" : "my history"}
             <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPageIndex(0); }} placeholder="Customer, phone, reference, or instructions" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" />
@@ -190,7 +192,7 @@ export default function EmployeeLeads() {
         </div>
       </section>
       {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={() => setRefreshKey((value) => value + 1)} className="ml-3 font-semibold underline">Retry</button></div>}
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label={tab === "current" ? "Current assignments" : "My assignment history"}>
+      <section className="app-glass overflow-hidden rounded-xl border border-slate-200  " aria-label={tab === "current" ? "Current assignments" : "My assignment history"}>
         {isLoading ? <div className="p-8 text-center text-sm text-slate-600" role="status">Loading your assignments…</div> : error ? <div className="p-8 text-center text-sm text-slate-600">Unable to show assignments.</div> : !rows.length
           ? <div className="p-8 text-center text-sm text-slate-600">{tab === "current" ? "You have no current assignments." : "You have no ended assignments in your history."}</div>
           : <LeadTableScroll><table className="app-table table-fixed text-left" style={{ width: COLUMN_WIDTH * columns.length }}>

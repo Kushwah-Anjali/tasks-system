@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Download, LoaderCircle } from "lucide-react";
+import { Download, LoaderCircle } from "./icons";
 import api from "../../services/api";
 import { safeResultMessage, showResultDialog } from "../../utils/resultDialog";
 import AppModal from "./AppModal";
@@ -10,9 +10,10 @@ interface ExportExcelButtonProps {
   disabled?: boolean;
   label?: string;
   compactLabel?: string;
+  description?: string;
 }
 
-export default function ExportExcelButton({ endpoint, params, disabled = false, label = "Export Excel", compactLabel }: ExportExcelButtonProps) {
+export default function ExportExcelButton({ endpoint, params, disabled = false, label = "Export Excel", compactLabel, description = "Export all records matching your current filters, including all pages." }: ExportExcelButtonProps) {
   const [running, setRunning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState("");
@@ -88,9 +89,10 @@ export default function ExportExcelButton({ endpoint, params, disabled = false, 
         open={confirmOpen}
         onClose={closeConfirmation}
         title="Download Excel?"
-        description="Export all records matching your current filters, including all pages."
+        description={description}
         size="sm"
         closeOnBackdrop={!running}
+        closeDisabled={running}
         footer={<div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button type="button" onClick={closeConfirmation} disabled={running} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-50">Cancel</button>
           <button type="button" onClick={() => void download()} disabled={running || disabled} className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-60">

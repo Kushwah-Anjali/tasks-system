@@ -3,7 +3,7 @@ import {
     History,
     Save,
     ShieldCheck,
-} from "lucide-react";
+} from "../ui/icons";
 
 import type {
     AttendanceDraft,
@@ -158,7 +158,7 @@ export default function AttendanceRow({
                             type="button"
                             disabled={!entry.status || isSaving}
                             onClick={onSave}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {isSaving ? (
                                 <>

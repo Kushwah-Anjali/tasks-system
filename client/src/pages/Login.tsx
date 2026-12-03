@@ -51,6 +51,7 @@ export default function Login() {
     const handleSubmit = async (
         values: LoginFormValues
     ) => {
+        if (isSubmitting) return;
         try {
             setIsSubmitting(true);
             setErrorMessage("");
@@ -102,12 +103,12 @@ export default function Login() {
                     duration: 0.4,
                     ease: "easeOut",
                 }}
-                className="rounded-2xl border border-[#E2E8F0] bg-white p-7 shadow-sm sm:p-9"
+                className="app-glass rounded-2xl border border-[#E2E8F0]  p-7  sm:p-9"
             >
                 <div className="mb-8">
-                    <h2 id="login-heading" tabIndex={-1} className="text-2xl font-bold tracking-tight text-[#0F172A]">
+                    <h1 id="login-heading" tabIndex={-1} className="text-2xl font-bold tracking-tight text-[#0F172A]">
                         Welcome back
-                    </h2>
+                    </h1>
 
                     <p className="mt-2 text-sm text-[#64748B]">
                         Sign in with your work

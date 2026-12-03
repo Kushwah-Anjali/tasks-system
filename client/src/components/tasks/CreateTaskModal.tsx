@@ -4,7 +4,7 @@ import {
     useState,
 } from "react";
 import { isAxiosError } from "axios";
-import { Mic, Square } from "lucide-react";
+import { Mic, Square } from "../ui/icons";
 
 import type {
     FormEvent,
@@ -882,7 +882,7 @@ export default function CreateTaskModal({
                                     onClick={() => voiceState === "recording" ? stopRecording() : void startRecording()}
                                     disabled={isSubmitting || isDrafting || (voiceState !== "idle" && voiceState !== "recording") || Boolean(pendingTranscript) || Boolean(pendingVoiceDraft)}
                                     className="inline-flex h-9 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-[#1D4ED8] transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
-                                    aria-label={voiceState === "recording" ? "Stop recording" : "Record task instruction"}
+                                    aria-label={voiceState === "recording" ? "Stop recording" : "Record task instruction"} title={voiceState === "recording" ? "Stop recording" : "Record task instruction"}
                                 >
                                     {voiceState === "recording" ? <Square className="h-3.5 w-3.5 fill-current" /> : <Mic className="h-4 w-4" />}
                                     {voiceState === "recording" ? "Stop" : voiceFailureStage === "transcription" ? "Retry recording" : "Record"}
@@ -960,7 +960,7 @@ export default function CreateTaskModal({
                                 <p className="text-xs font-semibold text-amber-900">Your instruction changed during recording. Replace it or append the transcript:</p>
                                 <p className="mt-1 whitespace-pre-wrap text-sm text-[#334155]">{pendingTranscript}</p>
                                 <div className="mt-2 flex flex-wrap gap-2">
-                                    <button type="button" onClick={() => applyPendingTranscript("replace")} className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]">Replace</button>
+                                    <button type="button" onClick={() => applyPendingTranscript("replace")} className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800">Replace</button>
                                     <button type="button" onClick={() => applyPendingTranscript("append")} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100">Append</button>
                                     <button type="button" onClick={() => { setPendingTranscript(""); voiceAutoDraftAfterChoiceRef.current = false; }} className="rounded-md px-3 py-1.5 text-xs font-semibold text-[#64748B] hover:bg-white">Discard</button>
                                 </div>
@@ -969,7 +969,7 @@ export default function CreateTaskModal({
                         {pendingVoiceDraft ? (
                             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3" role="status">
                                 <p className="text-xs text-amber-900">Your existing task details were kept. Applying this voice draft will replace them.</p>
-                                <button type="button" onClick={applyPendingVoiceDraft} className="mt-2 h-9 rounded-lg bg-[#2563EB] px-3 text-xs font-semibold text-white hover:bg-[#1D4ED8]">Apply voice draft</button>
+                                <button type="button" onClick={applyPendingVoiceDraft} className="mt-2 h-9 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800">Apply voice draft</button>
                             </div>
                         ) : null}
                         {voiceFailureStage === "draft" ? (
@@ -1180,7 +1180,7 @@ export default function CreateTaskModal({
                             isSubmitting ||
                             isLoadingEmployees
                         }
-                        className="h-11 rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
+                        className="h-11 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                         {isSubmitting
                             ? (task ? "Saving..." : "Creating...")

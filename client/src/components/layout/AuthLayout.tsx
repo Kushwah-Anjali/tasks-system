@@ -12,7 +12,7 @@ export default function AuthLayout({
   maxWidthClassName = "max-w-sm",
 }: AuthLayoutProps) {
   return (
-    <div className="min-h-screen w-full bg-[#F8FAFC] flex flex-col lg:flex-row">
+    <div className="app-auth min-h-screen w-full bg-[#F8FAFC] flex flex-col lg:flex-row">
       {banner}
 
       <div

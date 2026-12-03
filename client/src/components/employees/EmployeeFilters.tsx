@@ -1,4 +1,4 @@
-import { Search, ChevronDown, X, Plus } from "lucide-react";
+import { Search, ChevronDown, X, Plus } from "../ui/icons";
 import type {
     EmployeeStatus,
 } from "../../types/employee";
@@ -37,7 +37,7 @@ export default function EmployeeFilters({
   const hasActiveFilters = Boolean(search || department || status);
 
   return (
-    <div className="app-filter-panel flex flex-col gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:flex-row sm:flex-wrap sm:items-center">
+    <div className="app-glass app-filter-panel flex flex-col gap-3 rounded-2xl border border-[#E2E8F0]  p-4  sm:flex-row sm:flex-wrap sm:items-center">
       {/* ============================== */}
       {/* Search */}
       {/* ============================== */}
@@ -120,7 +120,7 @@ export default function EmployeeFilters({
       {/* ============================== */}
       <button
         onClick={onAddEmployee}
-        className="flex h-11 items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-[#1D4ED8] sm:ml-auto"
+        className="flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-blue-800 sm:ml-auto"
       >
         <Plus className="h-4 w-4" strokeWidth={2.5} />
         Add Employee

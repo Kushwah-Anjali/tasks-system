@@ -1,0 +1,1042 @@
+{
+  "environment": "Local Edge headless; synthetic XHR fixtures; no live backend requests",
+  "layouts": [
+    {
+      "role": "employee",
+      "route": "/employee-dashboard",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 360,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-tasks",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "My Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/scheduled",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101/history/501",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/settings",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/attendance",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/dashboard",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 360,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks/201",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Audit task: prepare customer site visit",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/scheduled",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/101",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Employees",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees/new",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Add Employee",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/attendance",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/settings",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/admin/accounts",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 360,
+      "title": "Account management",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/settings",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 345,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/login",
+      "requestedWidth": 360,
+      "width": 360,
+      "scrollWidth": 360,
+      "title": "Welcome back",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-dashboard",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 390,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-tasks",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "My Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/scheduled",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101/history/501",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/settings",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/attendance",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/dashboard",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 390,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks/201",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Audit task: prepare customer site visit",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/scheduled",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/101",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Employees",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees/new",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Add Employee",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/attendance",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/settings",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/admin/accounts",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 390,
+      "title": "Account management",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/settings",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 375,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/login",
+      "requestedWidth": 390,
+      "width": 390,
+      "scrollWidth": 390,
+      "title": "Welcome back",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-dashboard",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-tasks",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "My Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/scheduled",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101/history/501",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/settings",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/attendance",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/dashboard",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks/201",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Audit task: prepare customer site visit",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/scheduled",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/101",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Employees",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees/new",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Add Employee",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/attendance",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/settings",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/admin/accounts",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Account management",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/settings",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 753,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/login",
+      "requestedWidth": 768,
+      "width": 768,
+      "scrollWidth": 768,
+      "title": "Welcome back",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-dashboard",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-tasks",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "My Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/scheduled",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101/history/501",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/settings",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/attendance",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/dashboard",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks/201",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Audit task: prepare customer site visit",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/scheduled",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/101",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Employees",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees/new",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Add Employee",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/attendance",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/settings",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/admin/accounts",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Account management",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/settings",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1009,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/login",
+      "requestedWidth": 1024,
+      "width": 1024,
+      "scrollWidth": 1024,
+      "title": "Welcome back",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-dashboard",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-tasks",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "My Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/scheduled",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-leads/101/history/501",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/settings",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/attendance",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/dashboard",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Hi, Audit 👋",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Tasks",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/tasks/201",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Audit task: prepare customer site visit",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/scheduled",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Scheduled Leads",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/leads/101",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Audit Customer 01",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Employees",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/employees/new",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Add Employee",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/attendance",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Attendance",
+      "alerts": []
+    },
+    {
+      "role": "manager",
+      "route": "/settings",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/admin/accounts",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Account management",
+      "alerts": []
+    },
+    {
+      "role": "admin",
+      "route": "/settings",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1425,
+      "title": "Settings",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/login",
+      "requestedWidth": 1440,
+      "width": 1440,
+      "scrollWidth": 1440,
+      "title": "Welcome back",
+      "alerts": []
+    },
+    {
+      "role": "employee",
+      "route": "/employee-dashboard",
+      "zoom": "200% equivalent reflow",
+      "width": 720,
+      "scrollWidth": 720
+    },
+    {
+      "role": "manager",
+      "route": "/leads",
+      "zoom": "200% equivalent reflow",
+      "width": 720,
+      "scrollWidth": 705
+    },
+    {
+      "role": "manager",
+      "route": "/leads/101",
+      "zoom": "200% equivalent reflow",
+      "width": 720,
+      "scrollWidth": 705
+    },
+    {
+      "role": "manager",
+      "route": "/employees/new",
+      "zoom": "200% equivalent reflow",
+      "width": 720,
+      "scrollWidth": 705
+    },
+    {
+      "role": "admin",
+      "route": "/admin/accounts",
+      "zoom": "200% equivalent reflow",
+      "width": 720,
+      "scrollWidth": 705
+    }
+  ],
+  "interactions": [
+    "Employee shortcut navigation; attendance permission visibility; drawer inert state, focus, Escape and restoration",
+    "Scheduled leads Next requests page 2 and renders Page 2 of 3",
+    "Long-content modal escapes table/glass clipping; close does not navigate; mouse panning scrolls without opening row; ordinary row click opens detail",
+    "Avatar form submit uses existing API; simulated success result is centered and dismisses",
+    "Password validation keeps error visible and preserves entered values",
+    "Employee task sorting covers all 26 fixtures before pagination; search resets page and filters the complete dataset",
+    "Manager lead sort sends existing server parameters; phones are plain text; sticky customer/header stay aligned with correct stacking; wheel/trackpad scrolling does not navigate",
+    "Manager leads exposes fixture-based empty and error states without hiding errors",
+    "Lead CP/SM modal traps focus; simulated mutation error stays above it and Escape preserves entered values; destructive confirmation is portalled, disabled until confirmed, and Escape closes without deletion",
+    "Mobile scheduled-lead form fits viewport and closes with Escape",
+    "IT Admin account tabs support keyboard navigation; create-account dialog opens/closes without writes",
+    "Employee leads requests only the selected tab; simulated history failure does not hide current assignments",
+    "Scheduled leads loading is visible; a slow old response cannot replace a newer search result",
+    "Emulated touch scrolling moves the lead table without opening a row; physical-device gestures remain unverified"
+  ],
+  "screenshots": [
+    "employee-employee-dashboard-360.png",
+    "manager-leads-360.png",
+    "manager-leads-101-360.png",
+    "manager-employees-new-360.png",
+    "employee-employee-dashboard-1440.png",
+    "manager-leads-1440.png",
+    "manager-leads-101-1440.png",
+    "manager-employees-new-1440.png",
+    "form-centered-result-dialog-1440.png",
+    "schedule-form-mobile-390.png"
+  ],
+  "errors": [],
+  "realApplicationSmoke": [
+    "Public login renders without fixtures; native email validation and password visibility work",
+    "Unauthenticated client route redirects to login; backend authorization remains unverified"
+  ],
+  "resultDialogBounds": {
+    "x": 496,
+    "y": 263.453125,
+    "width": 448,
+    "height": 373.09375,
+    "viewportWidth": 1440,
+    "viewportHeight": 900
+  },
+  "resultDialogTypography": {
+    "body": "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+    "popup": "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+    "title": "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+    "message": "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif"
+  },
+  "touchCheck": {
+    "scrollTop": 85,
+    "scrollLeft": 85,
+    "scrollHeight": 1216,
+    "clientHeight": 575,
+    "touchAction": "auto",
+    "overflow": "auto"
+  },
+  "nativeBrowserZoom": "Unverified: checked 200% equivalent reflow at 720 CSS px / deviceScaleFactor 2 instead.",
+  "overflow": []
+}

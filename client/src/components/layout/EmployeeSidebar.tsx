@@ -1,3 +1,4 @@
+import { useMobileDrawer } from "../../hooks/useMobileDrawer";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
@@ -8,7 +9,7 @@ import {
   Settings,
   // UserRound,
   X,
-} from "lucide-react";
+} from "../ui/icons";
 import { getCurrentUser } from "../../utils/authStorage";
 
 export interface EmployeeNavItem {
@@ -16,6 +17,7 @@ export interface EmployeeNavItem {
   icon: ReactNode;
   path?: string;
   requiresAttendanceManagement?: boolean;
+  requiresSalesDepartment?: boolean;
 }
 
 const navItems: EmployeeNavItem[] = [
@@ -41,6 +43,7 @@ interface EmployeeSidebarProps {
 }
 
 export default function EmployeeSidebar({ isOpen, onClose }: EmployeeSidebarProps) {
+  const drawerRef = useMobileDrawer(isOpen, onClose);
   const location = useLocation();
   const user = getCurrentUser();
   const visibleNavItems = navItems.filter(
@@ -48,10 +51,11 @@ export default function EmployeeSidebar({ isOpen, onClose }: EmployeeSidebarProp
       !item.requiresAttendanceManagement ||
       user?.can_manage_attendance === true
   );
+  const authorizedNavItems = visibleNavItems.filter((item) => !item.requiresSalesDepartment || (user?.role === "employee" && user.department?.trim().toLowerCase() === "sales"));
 
   return (
-    <aside
-      className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-[#D5DFEC] bg-white shadow-[3px_0_16px_rgba(30,41,59,0.025)] transition-transform duration-300 ease-in-out lg:translate-x-0 ${
+    <aside ref={drawerRef} id="app-sidebar"
+      className={`app-sidebar fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col border-r border-[#D5DFEC] bg-white shadow-[3px_0_16px_rgba(30,41,59,0.025)] transition-transform duration-300 ease-in-out lg:translate-x-0 ${
         isOpen ? "translate-x-0" : "-translate-x-full"
       }`}
     >
@@ -63,7 +67,7 @@ export default function EmployeeSidebar({ isOpen, onClose }: EmployeeSidebarProp
         <button
           onClick={onClose}
           className="flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] lg:hidden"
-          aria-label="Close sidebar"
+          aria-label="Close sidebar" title="Close sidebar"
         >
           <X className="h-4.5 w-4.5" />
         </button>
@@ -73,7 +77,7 @@ export default function EmployeeSidebar({ isOpen, onClose }: EmployeeSidebarProp
       {/* Navigation Items */}
       {/* ============================== */}
       <nav className="flex-1 space-y-2 overflow-y-auto px-3 py-5">
-        {visibleNavItems.map((item) => {
+        {authorizedNavItems.map((item) => {
           const isActive = item.path ? (location.pathname === item.path || location.pathname.startsWith(item.path + "/")) : false;
           const itemClassName = `flex w-full items-center gap-3.5 rounded-xl border border-transparent px-4 py-3 text-base font-semibold transition-colors duration-150 ${
             isActive

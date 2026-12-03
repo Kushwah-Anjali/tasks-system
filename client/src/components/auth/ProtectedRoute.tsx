@@ -9,12 +9,14 @@ import { getCurrentUser } from "../../utils/authStorage";
 interface ProtectedRouteProps {
     allowedRole?: UserRole;
     requireAttendanceView?: boolean;
+    requiredDepartment?: string;
     children: ReactNode;
 }
 
 export default function ProtectedRoute({
     allowedRole,
     requireAttendanceView = false,
+    requiredDepartment,
     children,
 }: ProtectedRouteProps) {
     const user = getCurrentUser();
@@ -57,6 +59,10 @@ export default function ProtectedRoute({
                 replace
             />
         );
+    }
+
+    if (requiredDepartment && (user.role !== "employee" || user.department?.trim().toLowerCase() !== requiredDepartment.trim().toLowerCase())) {
+        return <Navigate to={destination} replace />;
     }
 
     return children;

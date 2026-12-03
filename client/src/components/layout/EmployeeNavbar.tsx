@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, LogOut, Menu, Settings } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Settings } from "../ui/icons";
 import type { ReactNode } from "react";
 import { useLogout } from "../../hooks/useLogout";
 import { useNotificationCenter } from "../../hooks/useNotificationCenter";
@@ -36,6 +36,7 @@ function ProfileMenuItem({
 }
 
 interface EmployeeNavbarProps {
+  sidebarOpen?: boolean;
   onMenuClick: () => void;
   employeeId: number;
   employeeName: string;
@@ -43,6 +44,7 @@ interface EmployeeNavbarProps {
 }
 
 export default function EmployeeNavbar({
+  sidebarOpen = false,
   onMenuClick,
   employeeId,
   employeeName,
@@ -61,17 +63,19 @@ export default function EmployeeNavbar({
       }
     };
 
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setProfileOpen(false); profileRef.current?.querySelector("button")?.focus(); } };
+    document.addEventListener("keydown", escape);
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    return () => { document.removeEventListener("mousedown", handleClickOutside); document.removeEventListener("keydown", escape); };
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 flex h-20 items-center gap-3 border-b border-[#E2E8F0] bg-white/95 px-4 backdrop-blur-sm sm:px-6">
+    <header className="app-topbar sticky top-0 z-30 flex h-20 items-center gap-3 border-b border-[#E2E8F0] bg-white/95 px-4 backdrop-blur-sm sm:px-6">
       <button
         type="button"
         onClick={onMenuClick}
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#64748B] transition-colors hover:bg-[#F1F5F9] lg:hidden"
-        aria-label="Open sidebar"
+        aria-label="Open sidebar" title="Open sidebar" aria-controls="app-sidebar" aria-expanded={sidebarOpen}
       >
         <Menu className="h-5 w-5" />
       </button>
@@ -100,7 +104,7 @@ export default function EmployeeNavbar({
             type="button"
             onClick={() => setProfileOpen((current) => !current)}
             className="flex items-center gap-2 rounded-xl px-1.5 py-1 transition-colors hover:bg-[#F1F5F9] sm:pl-1.5 sm:pr-3"
-            aria-expanded={profileOpen}
+            aria-label="Account menu" aria-expanded={profileOpen} title="Account menu"
           >
             <UserAvatar userId={employeeId} name={employeeName} presetId={profile.avatarPresetId || defaultPresetId} photoUrl={profile.photoUrl} size={40} />
             <span className="hidden text-sm font-medium text-[#0F172A] sm:block">{employeeName}</span>

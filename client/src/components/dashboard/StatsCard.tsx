@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react";
+import { ArrowRight } from "../ui/icons";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -37,8 +37,8 @@ export default function StatsCard({
   action,
 }: StatsCardProps) {
   return (
-    <div className={`flex min-h-[5.25rem] min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 shadow-sm ${cardTones[tone]}`}>
-      <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${iconTones[tone]}`} aria-hidden="true">
+    <div className={`app-glass flex min-h-[5.25rem] min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 shadow-sm ${cardTones[tone]}`}>
+      <span className={`app-shortcut-icon ${iconTones[tone]}`} aria-hidden="true">
         {icon}
       </span>
       <div className="min-w-0 flex-1">

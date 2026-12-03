@@ -42,7 +42,7 @@ export default function AttendanceStatusButtons({
                             selected
                                 ? selectedStyles[status.value]
                                 : "border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]"
-                        }`}
+                        }`} title={`${status.label} for employee ${employeeId}`}
                     >
                         {status.label}
                     </button>

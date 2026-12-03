@@ -40,6 +40,7 @@ export default function AddEmployee() {
   }, []);
 
   const handleSubmit = async (values: RegisterFormValues) => {
+    if (isSubmitting) return;
     setErrorMessage(undefined);
     setIsSubmitting(true);
     try {
@@ -54,7 +55,7 @@ export default function AddEmployee() {
         designation: values.designation.trim(),
         joining_date: values.joiningDate,
       });
-      navigate("/employees", { replace: true });
+      // The shared result dialog navigates after confirmation.
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error));
     } finally {
@@ -78,7 +79,7 @@ export default function AddEmployee() {
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: "easeOut" }}
-          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_rgba(15,23,42,0.06)] sm:p-7"
+          className="app-glass rounded-2xl border border-[#E2E8F0]  p-5  sm:p-7"
         >
           <RegisterForm
             departments={departments}

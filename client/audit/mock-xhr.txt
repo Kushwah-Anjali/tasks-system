@@ -1,0 +1,34 @@
+// Local browser audit only. Installed through CDP, never imported by app code.
+// fixtures and auditRoute are supplied inside the injected browser script.
+class AuditXHR extends EventTarget {
+  constructor() {
+    super(); this.readyState = 0; this.status = 0; this.responseText = ''; this.response = '';
+    this.responseType = ''; this.onloadend = null; this.onreadystatechange = null;
+    this.onabort = null; this.onerror = null; this.ontimeout = null; this.timeout = 0;
+    this.upload = new EventTarget(); this.headers = {}; this.cancelled = false;
+  }
+  open(method, url) { this.method = method; this.url = new URL(url, location.origin).href; this.readyState = 1; }
+  setRequestHeader(key, value) { this.headers[key] = value; }
+  getAllResponseHeaders() { return 'content-type: application/json\r\n'; }
+  abort() { this.cancelled = true; this.onabort?.(new Event('abort')); }
+  send(data) {
+    this.data = data;
+    window.__auditPending = (window.__auditPending || 0) + 1;
+    window.__auditRequests = window.__auditRequests || [];
+    window.__auditRequests.push({ method: this.method, url: this.url, data });
+    const route = {
+      request: () => ({ method: () => this.method, url: () => this.url, postData: () => this.data }),
+      fulfill: async ({ status, body }) => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        window.__auditPending -= 1;
+        if (this.cancelled) return;
+        this.status = status; this.responseText = body; this.response = body; this.readyState = 4;
+        this.responseURL = this.url;
+        this.onreadystatechange?.(new Event('readystatechange'));
+        this.onloadend?.(new Event('loadend'));
+      },
+    };
+    auditRoute(route).catch(() => { window.__auditPending -= 1; this.status = 500; this.responseText = '{"message":"Local audit adapter failed"}'; this.onloadend?.(new Event('loadend')); });
+  }
+}
+window.XMLHttpRequest = AuditXHR;

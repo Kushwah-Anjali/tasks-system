@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { isAxiosError } from "axios";
-import { ArrowLeft, ArrowRightLeft, CalendarDays, CheckCircle2, ClipboardList, Clock3, Info, UserRound, Users } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, CalendarDays, CheckCircle2, ClipboardList, Clock3, Info, UserRound, Users } from "../components/ui/icons";
 import { Link, useParams } from "react-router-dom";
 
 import DashboardLayout from "../components/layout/DashboardLayout";
@@ -119,7 +119,7 @@ export default function TaskDetails() {
                     ) : <p className="mt-2 text-slate-600">Current task information and forwarding history.</p>}
                 </div>
                 {task ? (
-                    <div className="flex flex-wrap gap-4 rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="app-glass flex flex-wrap gap-4 rounded-xl border border-slate-200  p-4">
                         <div><p className="mb-2 text-xs font-medium text-slate-500">Task status</p><TaskStatusBadge status={task.status} prominent /></div>
                         <div><p className="mb-2 text-xs font-medium text-slate-500">Assignment</p><ResponseStatusBadge status={task.assignment_status} prominent /></div>
                     </div>
@@ -205,7 +205,7 @@ export default function TaskDetails() {
                                     {details.timeline.map((event) => (
                                         <li key={event.id} className="relative pb-5 pl-5 last:pb-0 sm:pl-7">
                                             <span aria-hidden="true" className="absolute -left-[7px] top-7 h-3 w-3 rounded-full bg-blue-500 ring-4 ring-white" />
-                                            <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                                            <article className="app-glass rounded-xl border border-slate-200  p-4  sm:p-5">
                                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                                     <h3 className="flex min-w-0 items-start gap-2 font-semibold text-slate-800">
                                                         <UserRound className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" aria-hidden="true" />

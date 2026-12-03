@@ -1,3 +1,4 @@
+import Managers from "./pages/Managers";
 import {
     Navigate,
     Route,
@@ -152,7 +153,8 @@ export default function App() {
                 }
             />
 
-            {/* Employee routes */}
+            <Route path="/managers" element={<ProtectedRoute allowedRole="manager"><Managers /></ProtectedRoute>} />
+{/* Employee routes */}
             <Route
                 path="/employee-dashboard"
                 element={
@@ -171,7 +173,7 @@ export default function App() {
                 }
             />
             <Route path="/employee-leads" element={<ProtectedRoute allowedRole="employee"><EmployeeLeads /></ProtectedRoute>} />
-            <Route path="/employee-leads/scheduled" element={<ProtectedRoute allowedRole="employee"><ScheduledLeads /></ProtectedRoute>} />
+            <Route path="/employee-leads/scheduled" element={<ProtectedRoute allowedRole="employee" requiredDepartment="Sales"><ScheduledLeads /></ProtectedRoute>} />
             <Route path="/employee-leads/:leadId" element={<ProtectedRoute allowedRole="employee"><EmployeeLeadDetails /></ProtectedRoute>} />
             <Route path="/employee-leads/:leadId/history/:assignmentId" element={<ProtectedRoute allowedRole="employee"><EmployeeAssignmentHistory /></ProtectedRoute>} />
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { motion } from "framer-motion";
-import { Mail } from "lucide-react";
+import { Mail } from "../ui/icons";
 import PasswordInput from "./PasswordInput";
 
 export interface LoginFormValues {
@@ -23,7 +23,6 @@ export default function LoginForm({
 }: LoginFormProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -32,14 +31,14 @@ export default function LoginForm({
     onSubmit?.({
       email,
       password,
-      rememberMe,
+      rememberMe: false,
     });
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-5" noValidate>
+    <form onSubmit={handleSubmit} className="flex flex-col gap-5">
       {errorMessage ? (
-        <div className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-[#EF4444]">
+        <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
           {errorMessage}
         </div>
       ) : null}
@@ -69,38 +68,17 @@ export default function LoginForm({
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <span className="text-sm font-semibold text-[#0F172A]">Password</span>
-          <a
-            href="#forgot-password"
-            className="text-sm font-medium text-[#2563EB] transition-colors duration-150 hover:text-[#1D4ED8]"
-          >
-            Forgot password?
-          </a>
+          <label htmlFor="password" className="text-sm font-semibold text-[#0F172A]">Password</label>
         </div>
         <PasswordInput id="password" value={password} onChange={setPassword} />
       </div>
-      <label
-        htmlFor="rememberMe"
-        className="flex select-none items-center gap-2.5 pt-1"
-      >
-        <input
-          id="rememberMe"
-          name="rememberMe"
-          type="checkbox"
-          checked={rememberMe}
-          onChange={(event) => setRememberMe(event.target.checked)}
-          className="h-4 w-4 rounded border-[#CBD5E1] text-[#2563EB] accent-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/30"
-        />
-        <span className="text-sm font-medium text-[#334155]">
-          Remember me on this device
-        </span>
-      </label>
+      <p className="text-xs text-slate-600">Forgot your password? Contact your IT administrator to reset it.</p>
       <motion.button
         type="submit"
         disabled={isSubmitting}
         whileHover={{ scale: isSubmitting ? 1 : 1.01 }}
         whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
-        className="mt-2 flex h-12 w-full items-center justify-center rounded-xl bg-[#2563EB] text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
+        className="mt-2 flex h-12 w-full items-center justify-center rounded-xl bg-blue-700 text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isSubmitting ? (
           <span className="flex items-center gap-2">

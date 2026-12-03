@@ -2,8 +2,15 @@ const leadService = require("../services/leadService");
 const policy = require("../services/leadPolicy");
 
 const sendError = (res, error) => {
+  if (error?.sqlState === "45000" && /^CUSTOMER_MOBILE_DUPLICATE:(phone|alternatePhone)$/.test(error.sqlMessage || "")) {
+    error = new policy.LeadError("This customer mobile number already belongs to an existing lead.", 409, "CUSTOMER_MOBILE_DUPLICATE", error.sqlMessage.split(":")[1]);
+  }
   const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
-  if (status >= 500) console.error("Lead request failed:", error?.code || "INTERNAL_ERROR");
+  if (status >= 500) {
+    const rawColumn = String(error?.sqlMessage || error?.message || "").match(/(?:column|field)\s+['`"]([A-Za-z0-9_]+)['`"]\s+(?:cannot be null|doesn't have a default value|does not have a default value)/i)?.[1];
+    const column = rawColumn && /^[A-Za-z0-9_]{1,64}$/.test(rawColumn) ? rawColumn : null;
+    console.error("Lead request failed:", `code=${error?.code || "INTERNAL_ERROR"}`, ...(column ? [`column=${column}`] : []));
+  }
   return res.status(status).json({
     message: status >= 500 ? "Unable to process the lead request." : error.message,
     code: error?.code || (status >= 500 ? "INTERNAL_ERROR" : undefined),
@@ -36,6 +43,8 @@ const assignmentReview = wrap((req) => leadService.reviewExecutionAssignment(req
 const complete = wrap((req) => leadService.completeLead(req.params.id, req.body, req.user, requestKey(req)));
 const remove = wrap((req) => leadService.deleteLead(req.params.id, req.user).then(() => ({ message: "Lead permanently deleted." })));
 const employeeSubmission = wrap((req) => leadService.submitEmployeeUpdate(req.params.id, req.body, req.user, req.get("X-Lead-Assignment-Id"), requestKey(req)));
+const employeeProgressRemark = wrap((req) => leadService.saveEmployeeProgressRemark(req.params.id, req.body, req.user, req.get("X-Lead-Assignment-Id"), requestKey(req)));
+const scheduleMethod = wrap((req) => leadService.selectScheduleMethod(req.params.id, req.params.scheduleId, req.body, req.user, req.get("X-Lead-Assignment-Id"), requestKey(req)));
 const employeeUpdateReview = wrap((req) => leadService.reviewEmployeeUpdate(req.params.id, req.get("X-Lead-Assignment-Id"), req.body, req.user, requestKey(req)));
 const managerStatus = wrap((req) => leadService.setManagerLeadStatus(req.params.id, req.body, req.user, requestKey(req)));
 const returnFinalToSales = wrap((req) => leadService.returnFinalToSales(req.params.id, req.body, req.user, requestKey(req)));
@@ -49,6 +58,6 @@ const scheduleAcknowledge = wrap((req) => leadService.acknowledgeSalesFollowupEv
 
 module.exports = {
   list, mine, mineHistory, mineHistoryDetail, details, assignees, salesAssignees, sourceMembers, executionAssignees,
-  create, businessDetails, salesAssignment, execution, assignmentReview, complete, remove, employeeSubmission, employeeUpdateReview, managerStatus, returnFinalToSales,
+  create, businessDetails, salesAssignment, execution, assignmentReview, complete, remove, employeeSubmission, employeeProgressRemark, scheduleMethod, employeeUpdateReview, managerStatus, returnFinalToSales,
   scheduleList, leadSchedules, scheduleCreate, scheduleChange, scheduleComplete, scheduleCancel, scheduleAcknowledge,
 };
