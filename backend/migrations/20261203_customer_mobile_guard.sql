@@ -22,8 +22,14 @@ INSERT IGNORE INTO lead_customer_mobiles (mobile, lead_id)
  SELECT customer_mobile_key(customer_phone), id FROM leads WHERE customer_mobile_key(customer_phone) <> '';
 INSERT IGNORE INTO lead_customer_mobiles (mobile, lead_id)
  SELECT customer_mobile_key(customer_alternate_phone), id FROM leads WHERE customer_mobile_key(customer_alternate_phone) <> '';
--- Report legacy conflicts (IDs only). No lead records are changed.
-SELECT GROUP_CONCAT(lead_id ORDER BY lead_id) AS lead_ids, COUNT(*) AS lead_count FROM lead_customer_mobiles GROUP BY mobile HAVING COUNT(*) > 1;
+-- Report legacy conflicts without exposing customer numbers or lead IDs.
+SELECT COUNT(*) AS duplicate_number_groups, COALESCE(MAX(lead_count), 0) AS largest_group_size
+FROM (
+ SELECT mobile, COUNT(*) AS lead_count
+ FROM lead_customer_mobiles
+ GROUP BY mobile
+ HAVING COUNT(*) > 1
+) AS duplicate_groups;
 DELIMITER $$
 CREATE TRIGGER leads_mobile_insert BEFORE INSERT ON leads FOR EACH ROW
 BEGIN

@@ -1,18 +1,21 @@
 const leadService = require("../services/leadService");
 const policy = require("../services/leadPolicy");
 
+const CUSTOMER_MOBILE_GUARD_MESSAGE = "Lead creation is temporarily unavailable because database setup is incomplete. Please contact your administrator.";
+
 const sendError = (res, error) => {
   if (error?.sqlState === "45000" && /^CUSTOMER_MOBILE_DUPLICATE:(phone|alternatePhone)$/.test(error.sqlMessage || "")) {
     error = new policy.LeadError("This customer mobile number already belongs to an existing lead.", 409, "CUSTOMER_MOBILE_DUPLICATE", error.sqlMessage.split(":")[1]);
   }
   const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+  const mobileGuardIncomplete = status === 503 && error?.code === "CUSTOMER_MOBILE_GUARD_REQUIRED";
   if (status >= 500) {
     const rawColumn = String(error?.sqlMessage || error?.message || "").match(/(?:column|field)\s+['`"]([A-Za-z0-9_]+)['`"]\s+(?:cannot be null|doesn't have a default value|does not have a default value)/i)?.[1];
     const column = rawColumn && /^[A-Za-z0-9_]{1,64}$/.test(rawColumn) ? rawColumn : null;
     console.error("Lead request failed:", `code=${error?.code || "INTERNAL_ERROR"}`, ...(column ? [`column=${column}`] : []));
   }
   return res.status(status).json({
-    message: status >= 500 ? "Unable to process the lead request." : error.message,
+    message: mobileGuardIncomplete ? CUSTOMER_MOBILE_GUARD_MESSAGE : status >= 500 ? "Unable to process the lead request." : error.message,
     code: error?.code || (status >= 500 ? "INTERNAL_ERROR" : undefined),
     ...(status < 500 && error?.field ? { field: error.field } : {}),
   });

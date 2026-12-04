@@ -10,8 +10,8 @@ async function main() {
  const [rows] = await pool.query({sql:"SELECT id, customer_phone, customer_alternate_phone FROM leads", timeout:10000});
  const numbers = new Map();
  for(const row of rows) for(const raw of [row.customer_phone,row.customer_alternate_phone]) { const phone=normalizeCustomerPhone(raw || ""); if(!phone) continue; if(!numbers.has(phone)) numbers.set(phone,new Set()); numbers.get(phone).add(Number(row.id)); }
- const groups=[...numbers.values()].filter(ids=>ids.size>1).map(ids=>[...ids].sort((a,b)=>a-b));
- console.log(JSON.stringify({leadCount: rows.length, duplicateGroups:groups.length, conflictingLeadIds:groups}));
+ const groups=[...numbers.values()].map(ids=>ids.size).filter(size=>size>1);
+ console.log(JSON.stringify({leadCount: rows.length, duplicateGroups:groups.length, largestGroupSize:Math.max(0,...groups)}));
  } catch(error) { console.error("Mobile audit unavailable; code=" + (/^[A-Z0-9_]+$/.test(error.code || "") ? error.code : "AUDIT_FAILED")); process.exitCode=1; } finally { await pool.end(); }
 }
 main();

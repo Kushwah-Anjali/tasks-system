@@ -9,7 +9,7 @@ const loadServiceWithDb = (query) => {
   let rolledBack = false;
   const connection = {
     async beginTransaction() {}, async commit() {}, async rollback() { rolledBack = true; }, release() {},
-    async query(sql, params) { if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: 4 }]]; if (sql.includes("FROM lead_mobile_mutex")) return [[{ id: 1 }]]; calls.push({ sql, params }); return [await query(sql, params)]; },
+    async query(sql, params) { if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: 4, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: 1, registry_columns: 2, normalizer_ready: 1 }]]; if (sql.includes("FROM lead_mobile_mutex")) return [[{ id: 1 }]]; calls.push({ sql, params }); return [await query(sql, params)]; },
   };
   require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { promise: () => ({ getConnection: async () => connection, query: async (sql, params) => [await query(sql, params)] }) } };
   delete require.cache[servicePath];
