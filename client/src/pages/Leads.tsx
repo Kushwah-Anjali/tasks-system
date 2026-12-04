@@ -158,7 +158,7 @@ function CreateLeadDialog({ employees, employeeError, onClose, onCreated }: { em
       const response = typeof cause === "object" && cause !== null && "response" in cause ? (cause as { response?: { data?: { code?: string; field?: string; message?: string } } }).response?.data : undefined;
       if (response?.field === "phone" || response?.field === "referrerPhone" || response?.field === "alternatePhone") {
         const field = response.field;
-        setPhoneErrors((current) => ({ ...current, [field]: response?.code === "CUSTOMER_MOBILE_DUPLICATE" ? "This customer mobile number already belongs to an existing lead." : field === "alternatePhone" && normalizedAlternatePhone === phone ? "Alternate mobile number must differ from the customer phone." : phoneError(field) }));
+        setPhoneErrors((current) => ({ ...current, [field]: response?.code === "CUSTOMER_MOBILE_DUPLICATE" ? "A lead with this mobile number already exists." : field === "alternatePhone" && normalizedAlternatePhone === phone ? "Alternate mobile number must differ from the customer phone." : phoneError(field) }));
         focusPhone(field);
       } else if (response?.field === "referredBy") { setSourceErrors((current) => ({ ...current, referredBy: response.message || "Referral name is required." })); setError("Complete the Referral details or clear Lead Source."); }
       else if (response?.field === "sourceDetail") { setSourceErrors((current) => ({ ...current, sourceDetail: response.message || "Choose source details." })); setError("Complete the Other source details or clear Lead Source."); }

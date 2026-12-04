@@ -28,6 +28,8 @@ const makeHarness = ({ status = "Final", assignments = [], employees = [] } = {}
   const notifications = [];
   const findAssignment = (id) => history.find((item) => Number(item.id) === Number(id));
   const query = async (sql, params = []) => {
+    if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]];
+    if (sql.includes("FROM lead_mobile_mutex")) return [[{ id: 1 }]];
     calls.push({ sql, params });
     if (sql.includes("FROM leads l") && sql.includes("FOR UPDATE")) {
       const previousLock = lockQueue;

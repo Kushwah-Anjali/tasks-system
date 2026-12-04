@@ -21,7 +21,7 @@ const EXPECTED_TRIGGERS = {
   leads_mobile_register: ["INSERT", "AFTER"],
   leads_mobile_delete: ["DELETE", "AFTER"],
 };
-const REQUIRED_TABLES = ["leads", "lead_mobile_mutex", "lead_customer_mobiles"];
+const REQUIRED_TABLES = ["leads", "lead_mobile_mutex"];
 
 function queryRows(pool, sql, timeout = 10000) {
   return new Promise((resolve, reject) => {
@@ -106,32 +106,21 @@ async function runCustomerMobileGuardDiagnostics(pool) {
     exists: tableProbe ? tableMap.has(name) : null,
     engine: tableMap.get(name)?.ENGINE || null,
   }));
-  const checksKnown = Boolean(tableProbe && columnProbe && routineProbe && triggerProbe);
+  const checksKnown = Boolean(tableProbe && columnProbe);
   let applicationGuardFailureCategories = null;
   if (checksKnown) {
-    const installedTriggerCount = triggerReport.filter((trigger) => {
-      const [event, timing] = EXPECTED_TRIGGERS[trigger.name];
-      return trigger.visible
-        && trigger.table === "leads"
-        && trigger.event === event
-        && trigger.timing === timing;
-    }).length;
     applicationGuardFailureCategories = [];
-    if (installedTriggerCount !== 4) applicationGuardFailureCategories.push("trigger_set");
     if (tableMap.get("leads")?.ENGINE !== "InnoDB") applicationGuardFailureCategories.push("leads_engine");
     if (tableMap.get("lead_mobile_mutex")?.ENGINE !== "InnoDB"
         || !["id", "revision"].every((name) => columnSet.has(`lead_mobile_mutex.${name}`))) {
       applicationGuardFailureCategories.push("mutex_table");
     }
-    if (tableMap.get("lead_customer_mobiles")?.ENGINE !== "InnoDB"
-        || !["mobile", "lead_id"].every((name) => columnSet.has(`lead_customer_mobiles.${name}`))) {
-      applicationGuardFailureCategories.push("registry_table");
-    }
-    if (!routineVisible) applicationGuardFailureCategories.push("normalizer_function");
   }
 
   const report = {
     requiredTables,
+    protectionMode: "backend_transaction_mutex",
+    legacyObjectsRequired: false,
     customerMobileKeyFunctionVisible: routineVisible,
     expectedTriggers: triggerReport,
   };

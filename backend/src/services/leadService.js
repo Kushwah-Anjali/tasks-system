@@ -22,15 +22,40 @@ const SORT_COLUMNS = {
   ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(l.completed_at) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, COALESCE(DATE(l.created_at), l.lead_date)))",
 };
 
+// All cooperating lead transactions acquire this before lead/assignment locks.
+// Legacy triggers use the same mutex; the application never writes their registry.
+const lockCustomerMobileMutex = async (connection) => {
+  try {
+    const [engines] = await connection.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('leads','lead_mobile_mutex') AND ENGINE = 'InnoDB'");
+    if (engines.length !== 2) throw new Error('Invalid guard engines');
+    const [rows] = await connection.query("SELECT id FROM lead_mobile_mutex WHERE id = ? FOR UPDATE", [1]);
+    if (rows.length !== 1) throw new Error('Missing mutex');
+  } catch (error) {
+    if (['ER_LOCK_WAIT_TIMEOUT', 'ER_LOCK_DEADLOCK'].includes(error.code)) throw error;
+    throw new policy.LeadError("Customer mobile mutex is missing, inaccessible, or not InnoDB.", 503, "CUSTOMER_MOBILE_MUTEX_REQUIRED");
+  }
+};
+const assertCustomerMobilesUnused = async (connection, phone, alternatePhone, excludeId = null) => {
+  // FOR UPDATE is a current read, not an earlier repeatable-read snapshot.
+  const [rows] = await connection.query("SELECT id, customer_phone, customer_alternate_phone FROM leads WHERE (? IS NULL OR id <> ?) FOR UPDATE", [excludeId, excludeId]);
+  for (const [field, value] of [['phone', phone], ['alternatePhone', alternatePhone]]) {
+    if (value && rows.some(row => [row.customer_phone, row.customer_alternate_phone].some(stored => policy.normalizeCustomerPhone(stored || '') === value))) {
+      throw new policy.LeadError("A lead with this mobile number already exists.", 409, "CUSTOMER_MOBILE_DUPLICATE", field);
+    }
+  }
+};
+
 const withTransaction = async (work) => {
   const connection = await db.promise().getConnection();
   try {
     await connection.beginTransaction();
+    await lockCustomerMobileMutex(connection);
     const result = await work(connection);
     await connection.commit();
     return result;
   } catch (error) {
     try { await connection.rollback(); } catch { /* Keep the original failure. */ }
+    if (["ER_LOCK_WAIT_TIMEOUT", "ER_LOCK_DEADLOCK"].includes(error.code)) throw new policy.LeadError("The lead could not be saved because another database transaction is busy. Please try again.", 503, "LEAD_TRANSACTION_BUSY");
     throw error;
   } finally { connection.release(); }
 };
@@ -766,51 +791,7 @@ const createLead = async (input, user, requestKey) => {
   const data = policy.validateCreateLead(input);
   const firstContact = data.firstContact ? validateNewContact(data.firstContact) : null;
   return withTransaction(async (connection) => {
-    const [numberGuard] = await connection.query(`
-      SELECT
-        (SELECT COUNT(*) FROM information_schema.TRIGGERS
-         WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = 'leads'
-           AND (
-             (TRIGGER_NAME = 'leads_mobile_insert' AND EVENT_MANIPULATION = 'INSERT' AND ACTION_TIMING = 'BEFORE')
-             OR (TRIGGER_NAME = 'leads_mobile_update' AND EVENT_MANIPULATION = 'UPDATE' AND ACTION_TIMING = 'BEFORE')
-             OR (TRIGGER_NAME = 'leads_mobile_register' AND EVENT_MANIPULATION = 'INSERT' AND ACTION_TIMING = 'AFTER')
-             OR (TRIGGER_NAME = 'leads_mobile_delete' AND EVENT_MANIPULATION = 'DELETE' AND ACTION_TIMING = 'AFTER')
-           )) AS installed,
-        (SELECT COUNT(*) FROM information_schema.TABLES
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'leads' AND ENGINE = 'InnoDB') AS leads_ready,
-        (SELECT COUNT(*) FROM information_schema.TABLES
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lead_mobile_mutex' AND ENGINE = 'InnoDB') AS mutex_ready,
-        (SELECT COUNT(*) FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lead_mobile_mutex'
-           AND COLUMN_NAME IN ('id', 'revision')) AS mutex_columns,
-        (SELECT COUNT(*) FROM information_schema.TABLES
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lead_customer_mobiles' AND ENGINE = 'InnoDB') AS registry_ready,
-        (SELECT COUNT(*) FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lead_customer_mobiles'
-           AND COLUMN_NAME IN ('mobile', 'lead_id')) AS registry_columns,
-        (SELECT COUNT(*) FROM information_schema.ROUTINES
-         WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME = 'customer_mobile_key'
-           AND ROUTINE_TYPE = 'FUNCTION') AS normalizer_ready
-    `);
-    const guard = numberGuard[0] || {};
-    const unavailable = [];
-    if (Number(guard.installed) !== 4) unavailable.push("trigger_set");
-    if (Number(guard.leads_ready) !== 1) unavailable.push("leads_engine");
-    if (Number(guard.mutex_ready) !== 1 || Number(guard.mutex_columns) !== 2) unavailable.push("mutex_table");
-    if (Number(guard.registry_ready) !== 1 || Number(guard.registry_columns) !== 2) unavailable.push("registry_table");
-    if (Number(guard.normalizer_ready) !== 1) unavailable.push("normalizer_function");
-    if (unavailable.length) {
-      console.error("Customer mobile guard unavailable:", `reason=${unavailable.join(",")}`);
-      throw new policy.LeadError("Customer mobile protection requires the database migration before lead creation is available.", 503, "CUSTOMER_MOBILE_GUARD_REQUIRED");
-    }
-    // Take the same mutex as the triggers before acquiring lead/index locks.
-    // Otherwise concurrent idempotency gap locks can deadlock with INSERT's
-    // trigger mutex, returning 500 rather than the duplicate's normal 409.
-    const [mobileMutex] = await connection.query("SELECT id FROM lead_mobile_mutex WHERE id = 1 FOR UPDATE");
-    if (!mobileMutex.length) {
-      console.error("Customer mobile guard unavailable:", "reason=mutex_row");
-      throw new policy.LeadError("Customer mobile protection requires the database migration before lead creation is available.", 503, "CUSTOMER_MOBILE_GUARD_REQUIRED");
-    }
+    await assertCustomerMobilesUnused(connection, data.phone, data.alternatePhone);
     const [dupes] = await connection.query("SELECT id FROM leads WHERE created_by_user_id = ? AND create_request_key = ? LIMIT 1 FOR UPDATE", [user.id, requestKey]);
     if (dupes.length) throw new policy.LeadError("This create request was already processed.", 409, "DUPLICATE_REQUEST");
     const sales = await salesDepartment(connection, true);

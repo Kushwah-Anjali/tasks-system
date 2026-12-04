@@ -8,7 +8,7 @@ test("local customer mobile guard: API, cross-field duplicates, edits, concurren
   skip: process.env.CUSTOMER_MOBILE_DB_TEST !== "1",
 }, async () => {
   assert.ok(["localhost", "127.0.0.1", "::1"].includes(String(process.env.DB_HOST).toLowerCase()));
-  assert.equal(process.env.DB_NAME, "employee_management");
+  assert.ok(process.env.DB_NAME === "employee_management" || /^mobile_guard_test_[0-9]+$/.test(process.env.DB_NAME));
   const pool = require("../src/config/db").promise();
   const marker = `MOBILE-GUARD-TEST-${crypto.randomUUID()}`;
   const token = crypto.randomBytes(32).toString("hex");
@@ -20,10 +20,14 @@ test("local customer mobile guard: API, cross-field duplicates, edits, concurren
   const digest = row => crypto.createHash("sha256").update(JSON.stringify(row)).digest("hex");
   try {
     const [[identity]] = await pool.query("SELECT DATABASE() db, @@hostname serverHost");
-    assert.equal(identity.db, "employee_management");
+    assert.equal(identity.db, process.env.DB_NAME);
     assert.equal(identity.serverHost.toLowerCase(), require("node:os").hostname().toLowerCase());
     const [[guard]] = await pool.query("SELECT COUNT(*) count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ('leads_mobile_insert','leads_mobile_update','leads_mobile_register','leads_mobile_delete')");
-    assert.equal(Number(guard.count), 4);
+    assert.equal(Number(guard.count), process.env.MOBILE_GUARD_NO_LEGACY === "1" ? 0 : 4);
+    if (process.env.MOBILE_GUARD_NO_LEGACY === "1") {
+      const [[routine]] = await pool.query("SELECT COUNT(*) n FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_NAME='customer_mobile_key'");
+      assert.equal(Number(routine.n), 0);
+    }
     for (const table of tables) {
       const [rows] = await pool.query(`SELECT * FROM ${table}`);
       originals.set(table, new Map(rows.map(row => [String(row.id), digest(row)])));
@@ -75,24 +79,83 @@ test("local customer mobile guard: API, cross-field duplicates, edits, concurren
     assert.equal((await create(selfPhone, selfPhone)).status, 400);
     reports.push("equivalent formats match; blank alternates allowed; identical primary/alternate rejected");
     // Exercise the database guard independently of the API create path.
-    await assert.rejects(pool.query("UPDATE leads SET customer_phone=? WHERE id=? AND initial_remark=?", [alternate, emptyOne.body.id, marker]), { sqlState: "45000" });
-    await assert.rejects(pool.query("UPDATE leads SET customer_alternate_phone=? WHERE id=? AND initial_remark=?", [primary, emptyOne.body.id, marker]), { sqlState: "45000" });
+    if (Number(guard.count)) await assert.rejects(pool.query("UPDATE leads SET customer_phone=? WHERE id=? AND initial_remark=?", [alternate, emptyOne.body.id, marker]), { sqlState: "45000" });
+    if (Number(guard.count)) await assert.rejects(pool.query("UPDATE leads SET customer_alternate_phone=? WHERE id=? AND initial_remark=?", [primary, emptyOne.body.id, marker]), { sqlState: "45000" });
     await pool.query("UPDATE leads SET latest_remark=? WHERE id=? AND initial_remark=?", [marker + " unrelated update", emptyOne.body.id, marker]);
     const [[unchanged]] = await pool.query("SELECT customer_phone FROM leads WHERE id=?", [emptyOne.body.id]);
     assert.equal(unchanged.customer_phone, emptyOne.body.phone);
-    reports.push("changed customer numbers rejected; unrelated updates succeed");
+    reports.push(Number(guard.count) ? "legacy triggers reject direct phone edits; unrelated updates succeed" : "unrelated updates succeed; direct SQL phone edits are outside application protection");
     for (let round = 0; round < 4; round++) {
       const shared = await fresh();
       const results = await Promise.all([create(shared), create(await fresh(), shared)]);
       assert.deepEqual(results.map(r => r.status).sort(), [201, 409], JSON.stringify(results));
     }
     reports.push("four concurrent cross-field races: exactly one creation and one 409 each");
+    const editing = await pool.getConnection();
+    const editNumber = await fresh();
+    try {
+      await editing.beginTransaction();
+      await editing.query('SELECT id FROM lead_mobile_mutex WHERE id=1 FOR UPDATE');
+      await editing.query('UPDATE leads SET customer_phone=? WHERE id=?', ['+91 ' + editNumber.slice(0,5) + '-' + editNumber.slice(5), emptyOne.body.id]);
+      const racingCreate = create(editNumber);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      await editing.commit();
+      const conflict = await racingCreate;
+      assert.equal(conflict.status, 409, JSON.stringify(conflict));
+      assert.equal(conflict.body.code, 'CUSTOMER_MOBILE_DUPLICATE');
+    } finally { await editing.rollback(); editing.release(); }
+    reports.push('separate-connection cooperating phone edit/create conflict rejected; formatted stored number matches');
+
     const [[sales]] = await pool.query("SELECT u.id FROM users u JOIN employees e ON e.user_id=u.id JOIN departments d ON d.id=e.department_id WHERE u.role='employee' AND u.status='approved' AND u.is_active=1 AND LOWER(TRIM(d.name))='sales' LIMIT 1");
     assert.ok(sales);
     await rejected(primary, "", "phone", { assignedToId: Number(sales.id), firstContact: { date: "2099-01-01", time: "", note: marker } });
     const [partial] = await pool.query("SELECT a.id FROM lead_assignments a JOIN leads l ON l.id=a.lead_id WHERE l.initial_remark=?", [marker]);
     assert.equal(partial.length, 0);
     reports.push("rejected assigned/scheduled create leaves no partial workflow records");
+    const scheduled = await create(await fresh(), await fresh(), { assignedToId: Number(sales.id), firstContact: { date: "2099-01-01", time: "10:30", note: marker } });
+    assert.equal(scheduled.status, 201, JSON.stringify(scheduled));
+    const [[workflow]] = await pool.query("SELECT (SELECT COUNT(*) FROM lead_assignments WHERE lead_id=?) assignments, (SELECT COUNT(*) FROM lead_sales_followups WHERE lead_id=?) schedules", [scheduled.body.id, scheduled.body.id]);
+    assert.equal(Number(workflow.assignments), 1); assert.equal(Number(workflow.schedules), 1);
+    reports.push("fresh assigned and scheduled creation succeeds atomically");
+    if (process.env.MOBILE_GUARD_NO_LEGACY === "1") {
+      const countState = async () => {
+        const counts = [];
+        for (const table of tables) { const [[row]] = await pool.query(`SELECT COUNT(*) n FROM ${table}`); counts.push(Number(row.n)); }
+        return counts;
+      };
+      const before = await countState();
+      await pool.query("CREATE TRIGGER isolated_schedule_failure BEFORE INSERT ON lead_sales_followups FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ISOLATED_TEST_FAILURE'");
+      try {
+        const failed = await create(await fresh(), '', { assignedToId: Number(sales.id), firstContact: { date: "2099-01-01", time: "10:30", note: marker } });
+        assert.equal(failed.status, 500);
+        assert.notEqual(failed.body.code, 'CUSTOMER_MOBILE_DUPLICATE');
+        assert.deepEqual(await countState(), before, 'lead, assignment, activity, schedule and notices roll back');
+      } finally { await pool.query('DROP TRIGGER isolated_schedule_failure'); }
+      reports.push('injected schedule failure rolls back all related records');
+      const sessions = await Promise.all(Array.from({length:10}, () => pool.getConnection()));
+      for (const session of sessions) await session.query('SET SESSION innodb_lock_wait_timeout=1');
+      for (const session of sessions) session.release();
+      const blocker = await pool.getConnection();
+      try {
+        await blocker.beginTransaction();
+        await blocker.query('SELECT id FROM lead_mobile_mutex WHERE id=1 FOR UPDATE');
+        const busy = await create(await fresh());
+        assert.equal(busy.status, 503, JSON.stringify(busy));
+        assert.equal(busy.body.code, 'LEAD_TRANSACTION_BUSY');
+      } finally { await blocker.rollback(); blocker.release(); }
+      const prior = await countState();
+      await pool.query('DELETE FROM lead_mobile_mutex WHERE id=1');
+      try {
+        const unavailable = await create(await fresh());
+        assert.equal(unavailable.status, 503);
+        assert.equal(unavailable.body.code, 'CUSTOMER_MOBILE_MUTEX_REQUIRED');
+        assert.deepEqual(await countState(), prior);
+      } finally { await pool.query('INSERT INTO lead_mobile_mutex(id) VALUES(1)'); }
+      reports.push('real mutex timeout and missing-row errors fail closed without partial writes');
+
+    }
+
+
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     // Exact ownership marker + creator; never delete by phone or existing account ID alone.

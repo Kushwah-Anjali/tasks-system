@@ -102,13 +102,12 @@ test("guard inspection reports missing objects independently without exposing da
     assert.deepEqual(report.requiredTables, [
       { name: "leads", exists: true, engine: "InnoDB" },
       { name: "lead_mobile_mutex", exists: true, engine: "InnoDB" },
-      { name: "lead_customer_mobiles", exists: false, engine: null },
     ]);
     assert.equal(report.customerMobileKeyFunctionVisible, false);
     assert.equal(report.expectedTriggers.length, 4);
     assert.equal(report.mutexRowId1Present, false);
     assert.equal(Object.prototype.hasOwnProperty.call(report, "registryReadiness"), false);
-    assert.deepEqual(report.applicationGuardFailureCategories, ["registry_table", "normalizer_function"]);
+    assert.deepEqual(report.applicationGuardFailureCategories, ["mutex_row"]);
     assert.ok(!JSON.stringify(report).includes("customer_phone_value"));
   } finally {
     console.log = originalLog;

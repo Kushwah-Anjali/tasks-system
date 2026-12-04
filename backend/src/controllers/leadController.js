@@ -5,10 +5,10 @@ const CUSTOMER_MOBILE_GUARD_MESSAGE = "Lead creation is temporarily unavailable 
 
 const sendError = (res, error) => {
   if (error?.sqlState === "45000" && /^CUSTOMER_MOBILE_DUPLICATE:(phone|alternatePhone)$/.test(error.sqlMessage || "")) {
-    error = new policy.LeadError("This customer mobile number already belongs to an existing lead.", 409, "CUSTOMER_MOBILE_DUPLICATE", error.sqlMessage.split(":")[1]);
+    error = new policy.LeadError("A lead with this mobile number already exists.", 409, "CUSTOMER_MOBILE_DUPLICATE", error.sqlMessage.split(":")[1]);
   }
   const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
-  const mobileGuardIncomplete = status === 503 && error?.code === "CUSTOMER_MOBILE_GUARD_REQUIRED";
+  const mobileGuardIncomplete = status === 503 && ["CUSTOMER_MOBILE_GUARD_REQUIRED", "CUSTOMER_MOBILE_MUTEX_REQUIRED"].includes(error?.code);
   if (status >= 500) {
     const rawColumn = String(error?.sqlMessage || error?.message || "").match(/(?:column|field)\s+['`"]([A-Za-z0-9_]+)['`"]\s+(?:cannot be null|doesn't have a default value|does not have a default value)/i)?.[1];
     const column = rawColumn && /^[A-Za-z0-9_]{1,64}$/.test(rawColumn) ? rawColumn : null;

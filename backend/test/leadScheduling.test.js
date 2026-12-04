@@ -13,7 +13,7 @@ function fixture({ assigned = false, failSchedule = false, duplicate = false, le
   const row = { id: 25, status: assigned ? "Follow-up" : "Pending", lead_date: input.leadDate, created_by_user_id: 1, creator_name: "Manager", next_follow_up_date: legacy, effective_next_follow_up_date: null, assigned_to_user_id: assigned ? 2 : null };
   const query = async (sql, params = []) => {
     calls.push({ sql, params });
-    if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: guardInstalled, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: guardObjectsReady ? 1 : 0, registry_columns: 2, normalizer_ready: 1 }]];
+    if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]]; if (sql.includes("SELECT id, customer_phone, customer_alternate_phone FROM leads")) return [[]]; if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: guardInstalled, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: guardObjectsReady ? 1 : 0, registry_columns: 2, normalizer_ready: 1 }]];
     if (sql.includes("FROM lead_mobile_mutex")) return [mutexPresent ? [{ id: 1 }] : []];
     if (sql.includes("FROM leads WHERE created_by_user_id")) return [duplicate ? [{ id: 25 }] : []];
     if (sql.includes("SELECT id, name FROM departments")) return [[{ id: 3, name: "Sales" }]];
@@ -151,10 +151,10 @@ test("status and legacy action labels change presentation without changing contr
 });
 
 
-test("creation fails closed if any mobile guard object, trigger or mutex row is missing", async () => {
- for (const options of [{ guardInstalled: 0 }, { guardInstalled: 3 }, { guardObjectsReady: false }, { mutexPresent: false }]) {
+test("creation fails closed when the mobile mutex row is missing", async () => {
+ for (const options of [{ mutexPresent: false }]) {
   const f = fixture(options);
-  await assert.rejects(f.service.createLead(input, manager, "guard_missing_123"), { code: "CUSTOMER_MOBILE_GUARD_REQUIRED" });
+  await assert.rejects(f.service.createLead(input, manager, "guard_missing_123"), { code: "CUSTOMER_MOBILE_MUTEX_REQUIRED" });
   assert.equal(f.calls.some(call => /INSERT INTO leads/.test(call.sql)), false);
   assert.equal(f.rolledBack(), true);
  }
