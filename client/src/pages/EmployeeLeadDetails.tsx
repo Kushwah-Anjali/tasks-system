@@ -7,7 +7,6 @@ import type { Lead } from "../types/lead";
 import { getCurrentUser, getInitials } from "../utils/authStorage";
 import { formatLeadAge, formatLeadDate, formatLeadTimestamp, timestampKolkataDate } from "../utils/leadDates";
 import { leadSourceText } from "../utils/leadSource";
-import UserAvatar from "../components/profile/UserAvatar";
 import SalesFollowUpPanel from "../components/leads/SalesFollowUpPanel";
 import LeadActivityTimeline from "../components/leads/LeadActivityTimeline";
 import { ArrowLeft, Buildings, House, MapPin, Notebook, Phone, User, FloppyDisk, PaperPlaneTilt, CalendarBlank } from "@phosphor-icons/react";
