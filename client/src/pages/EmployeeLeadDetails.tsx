@@ -9,6 +9,7 @@ import { formatLeadAge, formatLeadDate, formatLeadTimestamp, timestampKolkataDat
 import { leadSourceText } from "../utils/leadSource";
 import UserAvatar from "../components/profile/UserAvatar";
 import SalesFollowUpPanel from "../components/leads/SalesFollowUpPanel";
+import LeadActivityTimeline from "../components/leads/LeadActivityTimeline";
 import { ArrowLeft, Buildings, House, MapPin, Notebook, Phone, User, FloppyDisk, PaperPlaneTilt, CalendarBlank } from "@phosphor-icons/react";
 
 const workLabels: Record<string, string> = { assigned: "Assigned", submitted: "Awaiting manager review", rework_requested: "Reassignment instructions", approved: "Acknowledged", ended: "Assignment ended" };
@@ -95,7 +96,7 @@ export default function EmployeeLeadDetails() {
 {showSchedule && <div hidden={selectedAction !== "schedule"}><SalesFollowUpPanel lead={lead} role="employee" onLeadUpdated={setLead} focusScheduleId={Number(searchParams.get("scheduleId")) || undefined}/></div>}
         {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
       </section>
-      <section id="employee-lead-panel-activity" role="tabpanel" aria-labelledby="employee-lead-tab-activity" hidden={selectedTab !== "activity"} className="app-glass rounded-2xl border border-slate-200  p-4   "><h2 className="mb-3 text-base font-bold text-slate-950">Your assignment activity</h2>{timeline.length ? <ol className="space-y-3">{timeline.map((activity) => <li key={activity.id} className="flex min-w-0 items-start gap-3 border-b border-slate-100 pb-3 last:border-0 last:pb-0"><UserAvatar userId={activity.actorId ?? 0} name={activity.actorName || (activity.actorRoleLabel === "System" ? "System" : "User unavailable")} presetId={activity.actorAvatarPresetId} photoUrl={activity.actorPhotoUrl} size={36}/><div className="min-w-0 flex-1"><p className="break-words text-sm text-slate-800"><strong className="text-slate-950">{activity.actorName || (activity.actorRoleLabel === "System" ? "System" : "User unavailable")}</strong>{activity.actorRoleLabel && activity.actorRoleLabel !== "System" && <span className="ml-2 text-xs text-slate-500">{activity.actorRoleLabel}</span>}<span className="ml-2 font-medium">{activity.actionLabel || "Activity update"}</span></p><time className="mt-0.5 block text-xs text-slate-500" dateTime={activity.createdAt}>{formatLeadTimestamp(activity.createdAt)}</time>{activity.text && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{activity.text}</p>}</div></li>)}</ol> : <p className="text-sm text-slate-600">No assignment activity recorded.</p>}</section>
+      <div hidden={selectedTab !== "activity"}><LeadActivityTimeline activities={timeline} assignments={[]} title="Lead Activity" description="Recorded lead activity, updates, and decisions in chronological order." /></div>
     </>}
   </div></EmployeeDashboardLayout>;
 }
