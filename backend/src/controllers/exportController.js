@@ -172,8 +172,8 @@ const exportEmployeeTasks = async (req, res) => {
     const matching = rows.filter((row) => !search || `${row.title} ${row.assigned_to_name} ${row.created_by_name} ${row.status}`.toLowerCase().includes(search));
     await sendWorkbook(res, { filename: `my-${tab}-tasks-${filenameDate()}.xlsx`, sheetName: tab === "assigned" ? "Assigned tasks" : "Created tasks", filters: `Tab ${tab}; search ${search || "none"}`,
       columns: [ { key: "title", label: "Task", width: 34, wrap: true }, { key: tab === "assigned" ? "created_by_name" : "assigned_to_name", label: tab === "assigned" ? "Assigned by" : "Assigned to", width: 24 },
-        { key: "assigned_date", label: "Assigned date", width: 16 }, { key: "due_date", label: "Due date", width: 16 }, { key: "assignment_status", label: "Acceptance", width: 16 },
-        { key: "status", label: "Status", width: 20 }, { key: "pending_assignee_name", label: "Forward", width: 24 } ], rows: arrayRows(matching, (task) => ({ ...task, assigned_date: asDate(task.assigned_date), due_date: asDate(task.due_date), status: taskStatus(task.status), assignment_status: ({ pending: "Pending", accepted: "Accepted", rejected: "Rejected" }[task.assignment_status] || task.assignment_status) })) });
+        { key: "assigned_date", label: "Assigned date", width: 16 }, { key: "assignment_status", label: "Acceptance", width: 16 },
+        { key: "status", label: "Status", width: 20 }, { key: "pending_assignee_name", label: "Forward", width: 24 } ], rows: arrayRows(matching, (task) => ({ ...task, assigned_date: asDate(task.assigned_date), status: taskStatus(task.status), assignment_status: ({ pending: "Pending", accepted: "Accepted", rejected: "Rejected" }[task.assignment_status] || task.assignment_status) })) });
   } catch (cause) { return error(res, cause); }
 };
 
@@ -213,7 +213,6 @@ const exportEmployeeLeads = async (req, res) => {
         { key: "referrerPhone", label: "Referrer phone", width: 18 },
         { key: "channelPartner", label: "CP", width: 24 },
         { key: "suryamitra", label: "SM", width: 24 },
-        { key: "dueDate", label: "Due date", width: 16 },
         { key: "leadAge", label: "Lead age", width: 16 },
         { key: "assignmentDuration", label: "Assignment duration", width: 20 },
       ],
@@ -234,7 +233,6 @@ const exportEmployeeLeads = async (req, res) => {
         referredBy: row.referredBy,
         channelPartner: row.channelPartner,
         suryamitra: row.suryamitra,
-        dueDate: row.dueDate ? asDate(row.dueDate) : "Not set",
         leadAge: elapsed(row.ageDays),
         assignmentDuration: elapsed(row.assignmentDurationDays),
       })),

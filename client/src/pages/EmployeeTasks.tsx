@@ -54,7 +54,6 @@ const taskColumns: ColumnDef<Task>[] = [
     { accessorKey: "created_by_name" },
     { accessorKey: "assigned_to_name" },
     { accessorKey: "assigned_date" },
-    { accessorKey: "due_date", sortUndefined: "last" },
     { accessorKey: "assignment_status" },
     { accessorKey: "status" },
 ];
@@ -255,7 +254,7 @@ export default function EmployeeTasks() {
     const taskTable = useReactTable({
         data: tasks,
         columns: taskColumns,
-        initialState: { sorting: [{ id: "due_date", desc: false }], pagination: { pageIndex: 0, pageSize: 10 } },
+        initialState: { sorting: [{ id: "assigned_date", desc: true }], pagination: { pageIndex: 0, pageSize: 10 } },
         getCoreRowModel: getCoreRowModel(),
         getFilteredRowModel: getFilteredRowModel(),
         getSortedRowModel: getSortedRowModel(),
@@ -513,10 +512,6 @@ export default function EmployeeTasks() {
                                         Assigned
                                     </Th>
 
-                                    <Th column={taskTable.getColumn("due_date")}>
-                                        Due
-                                    </Th>
-
                                     <Th column={taskTable.getColumn("assignment_status")}>
                                         Acceptance
                                     </Th>
@@ -670,14 +665,6 @@ export default function EmployeeTasks() {
 
 
                                                 {/* Due */}
-
-                                                <Td>
-                                                    {
-                                                        formatDate(
-                                                            task.due_date
-                                                        )
-                                                    }
-                                                </Td>
 
 
                                                 {/* Acceptance */}

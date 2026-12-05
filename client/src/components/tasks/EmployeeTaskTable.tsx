@@ -45,10 +45,6 @@ export default function EmployeeTaskTable({
                             </th>
 
                             <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wide text-[#64748B]">
-                                Due Date
-                            </th>
-
-                            <th className="px-3 py-3 text-xs font-semibold uppercase tracking-wide text-[#64748B]">
                                 Status
                             </th>
 
@@ -62,7 +58,7 @@ export default function EmployeeTaskTable({
                         {tasks.length === 0 ? (
                             <tr>
                                 <td
-                                    colSpan={5}
+                                    colSpan={4}
                                     className="px-6 py-16 text-center"
                                 >
                                     <p className="text-base font-semibold text-[#0F172A]">
@@ -90,12 +86,6 @@ export default function EmployeeTaskTable({
                                     <td className="px-3 py-3.5 text-sm text-[#334155]">
                                         {formatDate(
                                             task.assigned_date
-                                        )}
-                                    </td>
-
-                                    <td className="px-3 py-3.5 text-sm text-[#334155]">
-                                        {formatDate(
-                                            task.due_date
                                         )}
                                     </td>
 

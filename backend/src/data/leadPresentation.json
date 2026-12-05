@@ -1,7 +1,7 @@
 {
   "statuses": {
     "All": "All",
-    "Pending": "Pending",
+    "Pending": "Unassigned",
     "Follow-up": "In Sales",
     "On Hold": "On Hold",
     "Final": "Final",

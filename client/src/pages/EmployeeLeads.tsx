@@ -128,7 +128,6 @@ export default function EmployeeLeads() {
       header: "Lead source",
       cell: ({ row }) => { const text = referralText(row.original); return text ? <LeadTextPreview text={text} label="Lead source" /> : <div className="lead-cell-content" />; },
     },
-    { accessorKey: "dueDate", header: "Due date", cell: ({ getValue }) => <div className="lead-cell-content">{getValue() ? formatLeadDate(String(getValue())) : "Not set"}</div> },
     {
       accessorKey: "ageDays",
       header: "Lead age / duration",
