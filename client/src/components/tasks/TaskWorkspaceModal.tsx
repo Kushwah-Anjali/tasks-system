@@ -902,7 +902,7 @@ function TaskWorkspaceForm({
                                                 employee.id
                                             }
                                         >
-                                            {employee.full_name} â€” {employee.role === "manager" ? "Manager" : "Employee"}
+                                            {employee.full_name} — {employee.role === "manager" ? "Manager" : "Employee"}
                                         </option>
                                     )
                                 )}
@@ -1010,9 +1010,9 @@ function TaskWorkspaceForm({
                                 {!isLoadingDetails && task.status === "submitted" && !taskDetails?.submission_rounds.length ? <p className="mt-2 text-sm text-violet-900">No submission summary recorded for this older task.</p> : null}
                                 {taskDetails?.submission_rounds.map((round) => (
                                     <article key={round.id} className="mt-3 rounded-lg border border-violet-200 bg-white p-4">
-                                        <p className="text-sm font-semibold text-slate-900">Round {round.round_number} Â· {round.submitted_by_name || `User #${round.submitted_by}`} Â· {formatBusinessTimestamp(round.submitted_at)}</p>
+                                        <p className="text-sm font-semibold text-slate-900">Round {round.round_number} · {round.submitted_by_name || `User #${round.submitted_by}`} · {formatBusinessTimestamp(round.submitted_at)}</p>
                                         <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{round.summary}</p>
-                                        {round.decision ? <p className="mt-3 text-xs font-semibold text-slate-600">{round.decision === "approved" ? "Approved" : "Changes requested"}{round.reviewed_by_name ? ` by ${round.reviewed_by_name}` : ""}{round.reviewed_at ? ` Â· ${formatBusinessTimestamp(round.reviewed_at)}` : ""}</p> : <p className="mt-3 text-xs font-semibold text-violet-800">Awaiting review</p>}
+                                        {round.decision ? <p className="mt-3 text-xs font-semibold text-slate-600">{round.decision === "approved" ? "Approved" : "Changes requested"}{round.reviewed_by_name ? ` by ${round.reviewed_by_name}` : ""}{round.reviewed_at ? ` · ${formatBusinessTimestamp(round.reviewed_at)}` : ""}</p> : <p className="mt-3 text-xs font-semibold text-violet-800">Awaiting review</p>}
                                         {round.review_instructions ? <p className="mt-2 whitespace-pre-wrap text-sm text-orange-900">Instructions: {round.review_instructions}</p> : null}
                                     </article>
                                 ))}
@@ -1229,7 +1229,7 @@ function TaskWorkspaceForm({
                                                     employee.id
                                                 }
                                             >
-                                                {employee.full_name} â€” {employee.role === "manager" ? "Manager" : "Employee"}
+                                                {employee.full_name} — {employee.role === "manager" ? "Manager" : "Employee"}
                                             </option>
                                         )
                                     )}
@@ -1256,7 +1256,7 @@ function TaskWorkspaceForm({
                                     )
                                 }
                                 rows={5}
-                                placeholder="Write your replyâ€¦"
+                                placeholder="Write your reply…"
                                 className={
                                     textareaClass
                                 }
@@ -1324,7 +1324,7 @@ function TaskWorkspaceForm({
                         {taskDetails?.submission_rounds.length ? (() => {
                             const round = taskDetails.submission_rounds[taskDetails.submission_rounds.length - 1];
                             return <article className="rounded-xl border border-violet-200 bg-violet-50 p-4">
-                                <p className="text-sm font-semibold text-violet-950">Round {round.round_number} Â· {round.submitted_by_name || `User #${round.submitted_by}`} Â· {formatBusinessTimestamp(round.submitted_at)}</p>
+                                <p className="text-sm font-semibold text-violet-950">Round {round.round_number} · {round.submitted_by_name || `User #${round.submitted_by}`} · {formatBusinessTimestamp(round.submitted_at)}</p>
                                 <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{round.summary}</p>
                             </article>;
                         })() : null}

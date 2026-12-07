@@ -161,7 +161,7 @@ export default function TaskDetails() {
                 ) : null}
                 {task && (user.role === "manager" || (task.status === "completed" && task.created_by === user.id)) ? (
                     <button type="button" disabled={isDeleting} onClick={() => void handleDelete()} className="inline-flex h-11 items-center justify-center gap-2 self-start rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50">
-                        <Trash2 className="h-4 w-4" weight="bold" />{isDeleting ? "Deletingâ€¦" : "Delete Task"}
+                        <Trash2 className="h-4 w-4" weight="bold" />{isDeleting ? "Deleting…" : "Delete Task"}
                     </button>
                 ) : null}
             </div>
@@ -244,9 +244,9 @@ export default function TaskDetails() {
                                     : <p className="text-sm text-slate-600">No written submissions have been recorded.</p>
                             ) : details.submission_rounds.map((round) => (
                                 <article key={round.id} className="rounded-xl border border-slate-200 bg-white p-4">
-                                    <p className="text-sm font-semibold text-slate-900">Round {round.round_number} Â· {round.submitted_by_name || `User #${round.submitted_by}`} Â· {formatDate(round.submitted_at, true)}</p>
+                                    <p className="text-sm font-semibold text-slate-900">Round {round.round_number} · {round.submitted_by_name || `User #${round.submitted_by}`} · {formatDate(round.submitted_at, true)}</p>
                                     <p className="mt-3 whitespace-pre-wrap break-words leading-7 text-slate-800">{round.summary}</p>
-                                    {round.decision ? <p className="mt-3 text-sm font-medium text-slate-700">{round.decision === "approved" ? "Approved" : "Changes requested"}{round.reviewed_by_name ? ` by ${round.reviewed_by_name}` : ""}{round.reviewed_at ? ` Â· ${formatDate(round.reviewed_at, true)}` : ""}</p> : <p className="mt-3 text-sm font-semibold text-violet-800">Awaiting review</p>}
+                                    {round.decision ? <p className="mt-3 text-sm font-medium text-slate-700">{round.decision === "approved" ? "Approved" : "Changes requested"}{round.reviewed_by_name ? ` by ${round.reviewed_by_name}` : ""}{round.reviewed_at ? ` · ${formatDate(round.reviewed_at, true)}` : ""}</p> : <p className="mt-3 text-sm font-semibold text-violet-800">Awaiting review</p>}
                                     {round.review_instructions ? <p className="mt-2 whitespace-pre-wrap rounded-lg bg-orange-50 p-3 text-sm text-orange-900">Instructions: {round.review_instructions}</p> : null}
                                 </article>
                             ))}

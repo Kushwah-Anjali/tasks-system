@@ -625,9 +625,9 @@ export default function EmployeeTasks() {
                                                     {activeTab ===
                                                     "assigned"
                                                         ? task.created_by_name ||
-                                                          "â€”"
+                                                          "—"
                                                         : task.assigned_to_name ||
-                                                          "â€”"}
+                                                          "—"}
                                                 </Td>
 
 
@@ -704,7 +704,7 @@ export default function EmployeeTasks() {
                                                     ) : (
 
                                                         <span className="text-sm text-[#64748B]">
-                                                            â€”
+                                                            —
                                                         </span>
 
                                                     )}
