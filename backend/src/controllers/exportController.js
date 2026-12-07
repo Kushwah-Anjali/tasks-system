@@ -21,12 +21,22 @@ const text = (query, key, fallback = "") => {
   return value;
 };
 const asText = (value) => value == null ? "" : String(value);
-const asDate = (value) => value == null ? "" : typeof value === "string" ? value.slice(0, 10) : new Date(value).toISOString().slice(0, 10);
-const asKolkataTimestamp = (value) => {
-  if (!value) return "";
-  const input = value instanceof Date ? value : new Date(`${String(value).replace(" ", "T").replace(/Z?$/, "Z")}`);
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(input);
+const asDate = (value) => {
+  if (value == null) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
+  if (!match) return "";
+  const [, year, month, day] = match;
+  const utc = Date.UTC(Number(year), Number(month) - 1, Number(day));
+  if (new Date(utc).toISOString().slice(0, 10) !== `${year}-${month}-${day}`) return "";
+  return utc / 86400000 + 25569;
 };
+const asTime = (value) => {
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(value || ""));
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59 || Number(match[3] || 0) > 59) return "";
+  return (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] || 0)) / 86400;
+};
+const dateColumn = { numFmt: "dd mmm yyyy" };
+const timeColumn = { numFmt: "hh:mm AM/PM" };
 const filenameDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 const filenameSlug = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "list";
 
@@ -35,13 +45,19 @@ async function* pagedTasks(query, userId) {
   let page = 1;
   while (true) {
     const result = await taskService.getAllTasks({ ...query, page: String(page), pageSize: "50" }, userId);
-    for (const task of result.tasks) yield { ...task, assigned_date: asDate(task.assigned_date), due_date: asDate(task.due_date), status: taskStatus(task.status), priority: String(task.priority || "medium").replace(/^./, (letter) => letter.toUpperCase()) };
+    for (const task of result.tasks) yield { ...task, assigned_date: asDate(task.assigned_date), due_date: asDate(task.due_date), status: taskStatus(task.status, task.assignment_status), priority: String(task.priority || "medium").replace(/^./, (letter) => letter.toUpperCase()) };
     if (page * 50 >= result.total) break;
     if (page * 50 >= MAX_EXPORT_ROWS) throw Object.assign(new Error("This export contains more than 20,000 records. Narrow your filters and try again."), { statusCode: 413 });
     page += 1;
   }
 }
-const taskStatus = (status) => ({ assigned: "Assigned", in_progress: "In Progress", submitted: "Submitted", under_review: "Under Review", changes_required: "Changes Required", completed: "Completed" }[status] || status || "Assigned");
+const taskStatus = (status, assignmentStatus) => status === "in_progress"
+  ? "Working"
+  : status === "submitted" || status === "under_review"
+    ? "Needs Review"
+    : status === "assigned" && assignmentStatus === "accepted"
+      ? "Accepted / Working"
+      : ({ assigned: "Assigned", changes_required: "Changes Required", completed: "Completed" }[status] || status || "Assigned");
 async function* pagedLeads(query, userId) {
   let page = 1;
   while (true) {
@@ -57,14 +73,14 @@ const exportTasks = async (req, res) => {
   try {
     const query = { ...req.query };
     query.page = "1"; query.pageSize = "50";
-    const labels = { active: "Active tasks", completed: "Completed tasks" };
+    const labels = { active: "Active tasks", completed: "Completed tasks", needs_review: "Needs review" };
     const view = text(query, "view", "active"); const scope = text(query, "scope", "all"); const assignedTo = text(query, "assignedTo");
     const assignedName = assignedTo ? await taskService.getTaskAssigneeName(assignedTo) : null;
     await sendWorkbook(res, { filename: `manager-${filenameSlug(scope)}-${filenameSlug(view)}-tasks-${filenameDate()}.xlsx`, sheetName: "Tasks", filters: `${labels[view] || "Tasks"}; scope ${scope}; priority ${text(query, "priority", "all")}; assignee ${assignedTo ? assignedName || "Unavailable" : "all"}; search ${text(query, "search") || "none"}`,
       columns: [
         { key: "title", label: "Task", width: 34, wrap: true }, { key: "assigned_to_name", label: "Assigned to", width: 24 },
-        { key: "created_by_name", label: "Created by", width: 24 }, { key: "assigned_date", label: "Assigned date", width: 16 },
-        { key: "due_date", label: "Due date", width: 16 }, { key: "priority", label: "Priority", width: 14 }, { key: "status", label: "Status", width: 20 },
+        { key: "created_by_name", label: "Created by", width: 24 }, { key: "assigned_date", label: "Assigned date", width: 16, ...dateColumn },
+        { key: "due_date", label: "Due date", width: 16, ...dateColumn }, { key: "priority", label: "Priority", width: 14 }, { key: "status", label: "Status", width: 20 },
       ], rows: pagedTasks(query, req.user.id) });
   } catch (cause) { return error(res, cause); }
 };
@@ -81,7 +97,7 @@ const exportLeads = async (req, res) => {
       columns: [
         { key: "customerName", label: "Customer", width: 26 }, { key: "phone", label: "Primary phone", width: 16 }, { key: "alternatePhone", label: "Alternate phone", width: 18 }, { key: "address", label: "Address", width: 42, wrap: true }, { key: "leadType", label: "Lead type", width: 18 }, { key: "createdBy", label: "Created by", width: 24 }, { key: "assignedToName", label: "Assigned to", width: 24 },
         { key: "status", label: "Status", width: 16 }, { key: "latestRemark", label: "Latest remark", width: 38, wrap: true }, { key: "source", label: "Lead source", width: 20 }, { key: "sourceDetail", label: "Source details", width: 24 }, { key: "sourceTeamMemberName", label: "Source team member", width: 26 }, { key: "referredBy", label: "Referred by", width: 24 }, { key: "referrerPhone", label: "Referral mobile", width: 18 }, { key: "channelPartner", label: "CP", width: 24 }, { key: "suryamitra", label: "SM", width: 24 },
-        { key: "age", label: "Age / duration", width: 20 }, { key: "nextFollowUp", label: "Next scheduled contact", width: 24 },
+        { key: "age", label: "Age / duration", width: 20 }, { key: "nextFollowUp", label: "Next scheduled contact", width: 24, ...dateColumn },
       ], rows: (async function* () { for await (const lead of pagedLeads(query, req.user.id)) yield { ...lead, status: leadStatusLabel(lead.status), phone: asText(lead.phone), alternatePhone: asText(lead.alternatePhone), age: lead.status === "Completed" ? `${lead.ageDays} day${lead.ageDays === 1 ? "" : "s"} duration` : `${lead.ageDays} days open`, nextFollowUp: asDate(lead.nextFollowUp) }; })() });
   } catch (cause) { return error(res, cause); }
 };
@@ -96,8 +112,8 @@ const exportAttendance = async (req, res) => {
     await sendWorkbook(res, { filename: `attendance-${date}.xlsx`, sheetName: "Attendance", filters: `Date ${date}; sort ${sortBy} ${sortDirection}`,
       columns: [ { key: "full_name", label: "Employee", width: 24 }, { key: "email", label: "Email", width: 30 }, { key: "department", label: "Department", width: 20 },
         { key: "designation", label: "Designation", width: 22 }, { key: "attendance_status", label: "Attendance", width: 16 }, { key: "late", label: "Late", width: 12 },
-        { key: "late_time", label: "Late time", width: 14 } ],
-      rows: arrayRows(rows, (row) => ({ ...row, attendance_status: row.status || "Not marked", late: row.is_late ? "Yes" : "No", late_time: row.late_time || "" })) });
+        { key: "late_time", label: "Late time", width: 14, ...timeColumn } ],
+      rows: arrayRows(rows, (row) => ({ ...row, attendance_status: row.status || "Not marked", late: row.is_late ? "Yes" : "No", late_time: asTime(row.late_time) })) });
   } catch (cause) { return error(res, cause); }
 };
 
@@ -109,8 +125,8 @@ const exportEmployeeAttendance = async (req, res) => {
     }
     const records = await attendanceService.getEmployeeAttendance(employeeId, year, month, MAX_EXPORT_ROWS + 1);
     await sendWorkbook(res, { filename: `attendance-history-${year}-${String(month).padStart(2, "0")}.xlsx`, sheetName: "Attendance history", filters: `Month ${year}-${String(month).padStart(2, "0")}`,
-      columns: [ { key: "attendance_date", label: "Date", width: 16 }, { key: "attendance_status", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "late_time", label: "Late time", width: 14 }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
-      rows: arrayRows(records, (record) => ({ ...record, attendance_date: asDate(record.attendance_date), attendance_status: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[record.status] || record.status), late: record.is_late ? "Yes" : "No", late_time: record.late_time || "" })) });
+      columns: [ { key: "attendance_date", label: "Date", width: 16, ...dateColumn }, { key: "attendance_status", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "late_time", label: "Late time", width: 14, ...timeColumn }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
+      rows: arrayRows(records, (record) => ({ ...record, attendance_date: asDate(record.attendance_date), attendance_status: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[record.status] || record.status), late: record.is_late ? "Yes" : "No", late_time: asTime(record.late_time) })) });
   } catch (cause) { return error(res, cause); }
 };
 
@@ -118,8 +134,8 @@ const exportTodayAttendance = async (req, res) => {
   try {
     const rows = await dashboardService.getRecentAttendance(MAX_EXPORT_ROWS + 1, MAX_EXPORT_ROWS + 1);
     await sendWorkbook(res, { filename: `todays-attendance-${filenameDate()}.xlsx`, sheetName: "Today's attendance", filters: `Date ${filenameDate()}`,
-      columns: [ { key: "full_name", label: "Employee", width: 24 }, { key: "status_display", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
-      rows: arrayRows(rows, (row) => ({ ...row, status_display: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[row.status] || row.status), late: row.is_late ? `Yes${row.late_time ? ` · ${String(row.late_time).slice(0, 5)}` : ""}` : "No" })) });
+      columns: [ { key: "full_name", label: "Employee", width: 24 }, { key: "status_display", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "late_time", label: "Late time", width: 14, ...timeColumn }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
+      rows: arrayRows(rows, (row) => ({ ...row, status_display: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[row.status] || row.status), late: row.is_late ? "Yes" : "No", late_time: asTime(row.late_time) })) });
   } catch (cause) { return error(res, cause); }
 };
 
@@ -146,7 +162,7 @@ const exportEmployees = async (req, res) => {
     await sendWorkbook(res, { filename: `employees-${filenameDate()}.xlsx`, sheetName: "Employees", filters: `Department ${department || "all"}; status ${status || "all"}; search ${search || "none"}`,
       columns: [ { key: "full_name", label: "Employee", width: 25 }, { key: "registration_number", label: "Registration number", width: 22 }, { key: "email", label: "Email", width: 30 },
         { key: "department", label: "Department", width: 20 }, { key: "designation", label: "Designation", width: 22 },
-        { key: "joining_date", label: "Joining date", width: 16 }, { key: "employee_status", label: "Status", width: 14 }, { key: "attendance_access", label: "Attendance access", width: 20 } ],
+        { key: "joining_date", label: "Joining date", width: 16, ...dateColumn }, { key: "employee_status", label: "Status", width: 14 }, { key: "attendance_access", label: "Attendance access", width: 20 } ],
       rows: arrayRows(matching, (row) => ({ ...row, registration_number: asText(row.registration_number), joining_date: asDate(row.joining_date), employee_status: Number(row.is_active) ? "Active" : "Inactive", attendance_access: Number(row.can_manage_attendance) ? "Granted" : "Not granted" })) });
   } catch (cause) { return error(res, cause); }
 };
@@ -172,8 +188,8 @@ const exportEmployeeTasks = async (req, res) => {
     const matching = rows.filter((row) => !search || `${row.title} ${row.assigned_to_name} ${row.created_by_name} ${row.status}`.toLowerCase().includes(search));
     await sendWorkbook(res, { filename: `my-${tab}-tasks-${filenameDate()}.xlsx`, sheetName: tab === "assigned" ? "Assigned tasks" : "Created tasks", filters: `Tab ${tab}; search ${search || "none"}`,
       columns: [ { key: "title", label: "Task", width: 34, wrap: true }, { key: tab === "assigned" ? "created_by_name" : "assigned_to_name", label: tab === "assigned" ? "Assigned by" : "Assigned to", width: 24 },
-        { key: "assigned_date", label: "Assigned date", width: 16 }, { key: "assignment_status", label: "Acceptance", width: 16 },
-        { key: "status", label: "Status", width: 20 }, { key: "pending_assignee_name", label: "Forward", width: 24 } ], rows: arrayRows(matching, (task) => ({ ...task, assigned_date: asDate(task.assigned_date), status: taskStatus(task.status), assignment_status: ({ pending: "Pending", accepted: "Accepted", rejected: "Rejected" }[task.assignment_status] || task.assignment_status) })) });
+        { key: "assigned_date", label: "Assigned date", width: 16, ...dateColumn }, { key: "assignment_status", label: "Acceptance", width: 16 },
+        { key: "status", label: "Status", width: 20 }, { key: "pending_assignee_name", label: "Forward", width: 24 } ], rows: arrayRows(matching, (task) => ({ ...task, assigned_date: asDate(task.assigned_date), status: taskStatus(task.status, task.assignment_status), assignment_status: ({ pending: "Pending", accepted: "Accepted", rejected: "Rejected" }[task.assignment_status] || task.assignment_status) })) });
   } catch (cause) { return error(res, cause); }
 };
 

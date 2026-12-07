@@ -1,31 +1,21 @@
 import { useEffect, useState } from "react";
 import { isAxiosError } from "axios";
-import { ArrowLeft, ArrowRightLeft, CalendarDays, CheckCircle2, ClipboardList, Clock3, Info, UserRound, Users } from "../components/ui/icons";
-import { Link, useParams } from "react-router-dom";
+import Swal from "sweetalert2";
+import { ArrowLeft, ArrowRightLeft, CalendarDays, CheckCircle2, ClipboardList, Clock3, Info, Trash2, UserRound, Users } from "../components/ui/icons";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import DashboardLayout from "../components/layout/DashboardLayout";
 import TaskStatusBadge, { ResponseStatusBadge } from "../components/tasks/TaskStatusBadge";
 import { TaskAgingBadge, TaskPriorityBadge } from "../components/tasks/TaskIndicators";
 import { TaskOverviewField, TaskOverviewGrid } from "../components/tasks/TaskOverviewGrid";
 import { formatTaskDate } from "../components/tasks/taskDateUtils";
-import { getTaskDetails } from "../services/taskService";
+import { deleteTask, getTaskDetails, reviewTask } from "../services/taskService";
+import { confirmAndDeleteTask } from "../components/tasks/taskDeletion";
 import type { TaskDetailsResponse, TaskTimelineEvent } from "../types/task";
 import { getCurrentUser } from "../utils/authStorage";
+import { formatBusinessDate, formatBusinessTimestamp } from "../utils/businessDateTime";
 
-const formatDate = (value: string, includeTime = false): string => {
-    const date = new Date(includeTime ? value : value.slice(0, 10) + "T00:00:00");
-    if (Number.isNaN(date.getTime())) return value;
-
-    const options: Intl.DateTimeFormatOptions = {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-    };
-
-    return includeTime
-        ? date.toLocaleString("en-IN", { ...options, hour: "2-digit", minute: "2-digit" })
-        : date.toLocaleDateString("en-IN", options);
-};
+const formatDate = (value: string, includeTime = false): string => includeTime ? formatBusinessTimestamp(value) : formatBusinessDate(value);
 
 const eventPerson = (id: number | null, name: string | null): string =>
     name || (id !== null ? `User #${id}` : "Unknown user");
@@ -56,6 +46,7 @@ const describeTimelineEvent = (event: TaskTimelineEvent): string => {
 export default function TaskDetails() {
     const { taskId } = useParams<{ taskId: string }>();
     const user = getCurrentUser();
+    const navigate = useNavigate();
     const id = Number(taskId);
     const isValidId = /^\d+$/.test(taskId ?? "") && Number.isSafeInteger(id) && id > 0;
     const [result, setResult] = useState<{
@@ -64,6 +55,11 @@ export default function TaskDetails() {
         error?: string;
         notFound?: boolean;
     } | null>(null);
+    const [reviewNote, setReviewNote] = useState("");
+    const [isReviewing, setIsReviewing] = useState(false);
+    const [reviewError, setReviewError] = useState("");
+    const [deleteError, setDeleteError] = useState("");
+    const [isDeleting, setIsDeleting] = useState(false);
 
     useEffect(() => {
         if (!isValidId || !taskId) return;
@@ -99,6 +95,45 @@ export default function TaskDetails() {
     const task = details?.task;
     const error = !isValidId ? "Invalid task id." : current?.error;
 
+    const decideReview = async (status: "completed" | "changes_required") => {
+        if (!task || !details) return;
+        if (status === "changes_required" && !reviewNote.trim()) {
+            setReviewError("Enter written instructions before requesting changes.");
+            return;
+        }
+        setIsReviewing(true);
+        setReviewError("");
+        try {
+            const expectedRound = details.submission_rounds.at(-1)?.round_number ?? 0;
+            await reviewTask(task.id, { status, review_note: reviewNote.trim() || null, expected_round: expectedRound });
+            const updated = await getTaskDetails(task.id);
+            setResult({ taskId: String(task.id), details: updated });
+            setReviewNote("");
+        } catch (reviewFailure: unknown) {
+            setReviewError(isAxiosError(reviewFailure)
+                ? reviewFailure.response?.data?.message || "Unable to save the review decision."
+                : "Unable to save the review decision.");
+        } finally {
+            setIsReviewing(false);
+        }
+    };
+
+    const handleDelete = async () => {
+        if (!task || !user) return;
+        setDeleteError("");
+        setIsDeleting(true);
+        try {
+            const deleted = await confirmAndDeleteTask(task, (options) => Swal.fire(options), deleteTask);
+            if (deleted) navigate("/tasks", { replace: true });
+        } catch (failure: unknown) {
+            setDeleteError(isAxiosError(failure)
+                ? failure.response?.data?.message || "Unable to delete this task."
+                : "Unable to delete this task.");
+        } finally {
+            setIsDeleting(false);
+        }
+    };
+
     return (
         <DashboardLayout user={user}>
             <Link to="/tasks" className="app-back-link mb-6">
@@ -120,11 +155,18 @@ export default function TaskDetails() {
                 </div>
                 {task ? (
                     <div className="app-glass flex flex-wrap gap-4 rounded-xl border border-slate-200  p-4">
-                        <div><p className="mb-2 text-xs font-medium text-slate-500">Task status</p><TaskStatusBadge status={task.status} prominent /></div>
+                        <div><p className="mb-2 text-xs font-medium text-slate-500">Task status</p><TaskStatusBadge status={task.status} assignmentStatus={task.assignment_status} prominent /></div>
                         <div><p className="mb-2 text-xs font-medium text-slate-500">Assignment</p><ResponseStatusBadge status={task.assignment_status} prominent /></div>
                     </div>
                 ) : null}
+                {task && (user.role === "manager" || (task.status === "completed" && task.created_by === user.id)) ? (
+                    <button type="button" disabled={isDeleting} onClick={() => void handleDelete()} className="inline-flex h-11 items-center justify-center gap-2 self-start rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50">
+                        <Trash2 className="h-4 w-4" weight="bold" />{isDeleting ? "Deletingâ€¦" : "Delete Task"}
+                    </button>
+                ) : null}
             </div>
+
+            {deleteError ? <p role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800">{deleteError}</p> : null}
 
             {error ? (
                 <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 font-medium text-red-700">
@@ -140,7 +182,7 @@ export default function TaskDetails() {
                         { show: task.assignment_status === "pending" && task.pending_assignee_id === null, title: "Waiting for acceptance", text: "The assigned employee has not accepted or rejected this assignment yet.", style: "border-amber-200 border-l-amber-400 bg-amber-50 text-amber-900", icon: Clock3 },
                         { show: task.assignment_status === "rejected", title: "Assignment rejected", text: task.rejection_reason || "The assigned employee rejected this assignment.", style: "border-red-200 border-l-red-400 bg-red-50 text-red-800", icon: Info },
                         { show: task.status === "changes_required", title: "Changes requested", text: task.review_note || "The work needs changes before it can be completed.", style: "border-orange-200 border-l-orange-400 bg-orange-50 text-orange-900", icon: Info },
-                        { show: task.status === "submitted" || task.status === "under_review", title: task.status === "submitted" ? "Submitted for review" : "Under review", text: "The work is awaiting a review decision.", style: "border-violet-200 border-l-violet-400 bg-violet-50 text-violet-900", icon: ClipboardList },
+                        { show: task.status === "submitted" || task.status === "under_review", title: "Needs Review", text: "The work is awaiting an explicit review decision.", style: "border-violet-200 border-l-violet-400 bg-violet-50 text-violet-900", icon: ClipboardList },
                         { show: task.status === "completed", title: "Task completed", text: task.completed_at ? "Completed on " + formatDate(task.completed_at, true) + "." : "This task has been completed.", style: "border-green-200 border-l-green-400 bg-green-50 text-green-900", icon: CheckCircle2 },
                     ].filter(alert => alert.show).map(({ title, text, style, icon: Icon }) => (
                         <div key={title} className={"flex items-start gap-3 rounded-xl border border-l-4 p-5 " + style}>
@@ -168,7 +210,7 @@ export default function TaskDetails() {
                                 {formatDate(task.assigned_date)}
                             </TaskOverviewField>
                             <TaskOverviewField label={<><ClipboardList aria-hidden="true" />Task Status</>}>
-                                <TaskStatusBadge status={task.status} wrap />
+                                <TaskStatusBadge status={task.status} assignmentStatus={task.assignment_status} wrap />
                             </TaskOverviewField>
                             <TaskOverviewField label={<><ClipboardList aria-hidden="true" />Priority</>}>
                                 <TaskPriorityBadge priority={task.priority} />
@@ -176,6 +218,7 @@ export default function TaskDetails() {
                             <TaskOverviewField label={<><CheckCircle2 aria-hidden="true" />Assignment Status</>}>
                                 <ResponseStatusBadge status={task.assignment_status} wrap />
                             </TaskOverviewField>
+                            {task.assignment_status === "accepted" && task.responded_at ? <TaskOverviewField label={<><CheckCircle2 aria-hidden="true" />Accepted At</>}>{formatDate(task.responded_at, true)}</TaskOverviewField> : null}
                             {task.pending_assignee_id !== null ? (
                                 <TaskOverviewField label={<><ArrowRightLeft aria-hidden="true" />Forward pending with</>}>
                                     {task.pending_assignee_name || "User #" + task.pending_assignee_id}
@@ -191,6 +234,39 @@ export default function TaskDetails() {
 
                     {task.rejection_reason && task.assignment_status !== "rejected" ? <section className="rounded-xl border border-red-200 bg-red-50 p-5"><h3 className="font-semibold text-red-800">Rejection reason</h3><p className="mt-2 whitespace-pre-wrap text-red-700">{task.rejection_reason}</p></section> : null}
                     {task.review_note && task.status !== "changes_required" ? <section className="rounded-xl border border-indigo-200 bg-indigo-50 p-5"><h3 className="font-semibold text-indigo-900">Review note</h3><p className="mt-2 whitespace-pre-wrap text-indigo-800">{task.review_note}</p></section> : null}
+
+                    <section aria-labelledby="task-submissions" className="app-panel">
+                        <div className="app-panel-header"><h2 id="task-submissions" className="app-section-title"><ClipboardList aria-hidden="true" />Submission History</h2></div>
+                        <div className="flex flex-col gap-4 p-4 sm:p-6">
+                            {details.submission_rounds.length === 0 ? (
+                                task.status === "submitted"
+                                    ? <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No submission summary recorded for this older task.</p>
+                                    : <p className="text-sm text-slate-600">No written submissions have been recorded.</p>
+                            ) : details.submission_rounds.map((round) => (
+                                <article key={round.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                                    <p className="text-sm font-semibold text-slate-900">Round {round.round_number} Â· {round.submitted_by_name || `User #${round.submitted_by}`} Â· {formatDate(round.submitted_at, true)}</p>
+                                    <p className="mt-3 whitespace-pre-wrap break-words leading-7 text-slate-800">{round.summary}</p>
+                                    {round.decision ? <p className="mt-3 text-sm font-medium text-slate-700">{round.decision === "approved" ? "Approved" : "Changes requested"}{round.reviewed_by_name ? ` by ${round.reviewed_by_name}` : ""}{round.reviewed_at ? ` Â· ${formatDate(round.reviewed_at, true)}` : ""}</p> : <p className="mt-3 text-sm font-semibold text-violet-800">Awaiting review</p>}
+                                    {round.review_instructions ? <p className="mt-2 whitespace-pre-wrap rounded-lg bg-orange-50 p-3 text-sm text-orange-900">Instructions: {round.review_instructions}</p> : null}
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+
+                    {task.status === "submitted" ? (
+                        <section aria-labelledby="task-review-actions" className="app-panel">
+                            <div className="app-panel-header"><h2 id="task-review-actions" className="app-section-title">Review Decision</h2></div>
+                            <div className="flex flex-col gap-4 p-4 sm:p-6">
+                                {reviewError ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{reviewError}</p> : null}
+                                <label className="text-sm font-semibold text-slate-700" htmlFor="task-review-note">Review note or change instructions</label>
+                                <textarea id="task-review-note" value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} maxLength={5000} rows={4} className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" placeholder="Required when requesting changes; optional for approval." />
+                                <div className="flex flex-wrap justify-end gap-3">
+                                    <button type="button" disabled={isReviewing || !reviewNote.trim()} onClick={() => void decideReview("changes_required")} className="rounded-xl border border-orange-300 bg-orange-50 px-4 py-2.5 text-sm font-semibold text-orange-900 disabled:opacity-50">Request Changes</button>
+                                    <button type="button" disabled={isReviewing} onClick={() => void decideReview("completed")} className="rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">Approve &amp; Complete</button>
+                                </div>
+                            </div>
+                        </section>
+                    ) : null}
 
                     <section aria-labelledby="task-timeline" className="app-panel">
                         <div className="app-panel-header">

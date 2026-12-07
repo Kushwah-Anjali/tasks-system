@@ -20,6 +20,7 @@ import type {
 } from "../../types/attendance";
 import AppModal from "../ui/AppModal";
 import ExportExcelButton from "../ui/ExportExcelButton";
+import { businessMonthISO, formatBusinessDate, formatWallTime } from "../../utils/businessDateTime";
 
 interface AttendanceHistoryModalProps {
     employee: AttendanceEmployee | null;
@@ -34,29 +35,11 @@ const emptySummary: EmployeeMonthlyAttendanceSummary = {
     total_marked_days: 0,
 };
 
-const getCurrentMonth = (): string => {
-    const now = new Date();
-    const offset = now.getTimezoneOffset() * 60_000;
+const getCurrentMonth = (): string => businessMonthISO();
 
-    return new Date(now.getTime() - offset)
-        .toISOString()
-        .slice(0, 7);
-};
+const formatDate = (value: string): string => formatBusinessDate(value);
 
-const formatDate = (value: string): string => {
-    const date = new Date(`${value.slice(0, 10)}T00:00:00`);
-
-    if (Number.isNaN(date.getTime())) return value;
-
-    return date.toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-    });
-};
-
-const formatTime = (value: string | null): string =>
-    value ? value.slice(0, 5) : "—";
+const formatTime = (value: string | null): string => value ? formatWallTime(value) : "—";
 
 const statusConfig = {
     present: {
@@ -172,7 +155,7 @@ export default function AttendanceHistoryModal({
             open={Boolean(employee)}
             title={
                 employee
-                    ? `${employee.fullName} — Attendance History`
+                    ? `${employee.fullName} â€” Attendance History`
                     : "Attendance History"
             }
             size="lg"
@@ -191,7 +174,7 @@ export default function AttendanceHistoryModal({
                             <p className="mt-0.5 truncate text-xs text-[#64748B]">
                                 {employee?.department || "No department"}
                                 {employee?.designation
-                                    ? ` • ${employee.designation}`
+                                    ? ` â€¢ ${employee.designation}`
                                     : ""}
                             </p>
                         </div>
@@ -318,7 +301,7 @@ export default function AttendanceHistoryModal({
                                                 {formatTime(record.late_time)}
                                             </td>
                                             <td className="px-3 py-3 text-xs text-[#334155]">
-                                                {record.marked_by_name || "—"}
+                                                {record.marked_by_name || "â€”"}
                                             </td>
                                         </tr>
                                     );
@@ -373,7 +356,7 @@ export default function AttendanceHistoryModal({
                                         <div className="col-span-2">
                                             <p className="text-[#64748B]">Marked by</p>
                                             <p className="mt-1 font-medium text-[#334155]">
-                                                {record.marked_by_name || "—"}
+                                                {record.marked_by_name || "â€”"}
                                             </p>
                                         </div>
                                     </div>

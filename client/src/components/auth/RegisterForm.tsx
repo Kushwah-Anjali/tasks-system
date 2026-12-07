@@ -5,6 +5,7 @@ import PasswordInput from "./PasswordInput";
 import type { Department } from "../../types/department";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { businessDateISO } from "../../utils/businessDateTime";
 
 const registerSchema = z
   .object({
@@ -34,24 +35,9 @@ const registerSchema = z
       .string()
       .min(1, "Date of birth is required.")
       .refine((val) => {
-        const dob = new Date(val);
-        const today = new Date();
-
-        let age =
-          today.getFullYear() - dob.getFullYear();
-
-        const monthDiff =
-          today.getMonth() - dob.getMonth();
-
-        if (
-          monthDiff < 0 ||
-          (monthDiff === 0 &&
-            today.getDate() < dob.getDate())
-        ) {
-          age--;
-        }
-
-        return age >= 18;
+        const [year, month, day] = businessDateISO().split("-").map(Number);
+        const [birthYear, birthMonth, birthDay] = val.split("-").map(Number);
+        return year - birthYear > 18 || (year - birthYear === 18 && (month > birthMonth || (month === birthMonth && day >= birthDay)));
       }, "Employee must be at least 18 years old."),
 
     departmentId: z
@@ -381,9 +367,7 @@ export default function RegisterForm({
           <input
             id="joiningDate"
             type="date"
-            max={new Date()
-              .toISOString()
-              .split("T")[0]}
+            max={businessDateISO()}
             {...register("joiningDate")}
             className={inputClass}
           />

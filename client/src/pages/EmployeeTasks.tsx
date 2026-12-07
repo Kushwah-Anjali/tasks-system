@@ -5,6 +5,7 @@ import TaskStatusBadge, { ResponseStatusBadge as AssignmentBadge } from "../comp
 import {
     useCallback,
     useEffect,
+    useRef,
     useState,
     type ReactNode,
 } from "react";
@@ -27,6 +28,8 @@ import ExportExcelButton from "../components/ui/ExportExcelButton";
 import TaskWorkspaceModal, {
     type TaskModalMode,
 } from "../components/tasks/TaskWorkspaceModal";
+import { shouldOpenTaskRow } from "../components/tasks/taskRowNavigation";
+import { formatBusinessDate } from "../utils/businessDateTime";
 
 import {
     acceptTask,
@@ -78,41 +81,7 @@ const getInitials = (
         .toUpperCase();
 
 
-const formatDate = (
-    value:
-        | string
-        | null
-        | undefined
-): string => {
-    if (!value) {
-        return "—";
-    }
-
-    const date =
-        new Date(
-            `${value.slice(
-                0,
-                10
-            )}T00:00:00`
-        );
-
-    if (
-        Number.isNaN(
-            date.getTime()
-        )
-    ) {
-        return value;
-    }
-
-    return date.toLocaleDateString(
-        "en-IN",
-        {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-        }
-    );
-};
+const formatDate = (value: string | null | undefined): string => formatBusinessDate(value);
 
 
 // =====================================
@@ -122,6 +91,7 @@ const formatDate = (
 export default function EmployeeTasks() {
     const user =
         getCurrentUser();
+    const rowPointerStart = useRef<{ x: number; y: number } | null>(null);
 
     const [
         activeTab,
@@ -461,7 +431,7 @@ export default function EmployeeTasks() {
                         <span className="relative mt-1 block"><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate-500" aria-hidden="true" /><input type="search" value={taskTable.getState().globalFilter || ""} onChange={(event) => taskTable.setGlobalFilter(event.target.value)} placeholder="Task or team member" className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-10 pr-3 font-normal" /></span>
                     </label>
                     <label className="text-sm font-semibold text-slate-700">Status
-                        <select value={String(taskTable.getColumn("status")?.getFilterValue() || "")} onChange={(event) => taskTable.getColumn("status")?.setFilterValue(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal"><option value="">All statuses</option>{["assigned", "in_progress", "submitted", "under_review", "changes_required", "completed"].map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select>
+                        <select value={String(taskTable.getColumn("status")?.getFilterValue() || "")} onChange={(event) => taskTable.getColumn("status")?.setFilterValue(event.target.value)} className="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2 font-normal"><option value="">All statuses</option>{["assigned", "in_progress", "submitted", "under_review", "changes_required", "completed"].map((status) => <option key={status} value={status}>{status === "in_progress" ? "Working" : status === "submitted" || status === "under_review" ? "Needs Review" : status.replaceAll("_", " ")}</option>)}</select>
                     </label>
                     <ExportExcelButton endpoint="/tasks/my/export" params={{ tab: activeTab }} label="Export all tasks" description="Export all tasks in the selected assignment tab. Search and status filters apply only to this table." disabled={isLoading || tasks.length === 0} />
                 </div>
@@ -597,11 +567,12 @@ export default function EmployeeTasks() {
                                         // Creator actions
                                         // ---------------------------------
 
-                                        const canEditOrDelete =
+                                        const canEdit =
                                             activeTab ===
                                                 "created" &&
                                             task.status !==
                                                 "completed";
+                                        const canDelete = activeTab === "created" && task.status === "completed" && task.created_by === user.id;
 
 
                                         const canReview =
@@ -616,7 +587,14 @@ export default function EmployeeTasks() {
                                                 key={
                                                     task.id
                                                 }
-                                                className={"border-t border-[#E2E8F0] transition hover:bg-[#F8FAFC]/70 " + (canRespond ? "task-row-attention" : "")}
+                                                onPointerDown={(event) => { rowPointerStart.current = { x: event.clientX, y: event.clientY }; }}
+                                                onClick={(event) => {
+                                                    const shouldOpen = shouldOpenTaskRow({ target: event.target as HTMLElement, start: rowPointerStart.current, end: { x: event.clientX, y: event.clientY }, selectedText: window.getSelection()?.toString() || "" });
+                                                    rowPointerStart.current = null;
+                                                    if (!shouldOpen) return;
+                                                    openModal("view", task);
+                                                }}
+                                                className={"cursor-pointer border-t border-[#E2E8F0] transition hover:bg-[#F8FAFC]/70 " + (canRespond ? "task-row-attention" : "")}
                                             >
 
                                                 {/* Task */}
@@ -647,9 +625,9 @@ export default function EmployeeTasks() {
                                                     {activeTab ===
                                                     "assigned"
                                                         ? task.created_by_name ||
-                                                          "—"
+                                                          "â€”"
                                                         : task.assigned_to_name ||
-                                                          "—"}
+                                                          "â€”"}
                                                 </Td>
 
 
@@ -697,6 +675,7 @@ export default function EmployeeTasks() {
                                                         status={
                                                             task.status
                                                         }
+                                                        assignmentStatus={task.assignment_status}
                                                     />
                                                 </Td>
 
@@ -725,7 +704,7 @@ export default function EmployeeTasks() {
                                                     ) : (
 
                                                         <span className="text-sm text-[#64748B]">
-                                                            —
+                                                            â€”
                                                         </span>
 
                                                     )}
@@ -827,9 +806,7 @@ export default function EmployeeTasks() {
 
                                                         {/* Creator Edit/Delete */}
 
-                                                        {canEditOrDelete ? (
-                                                            <>
-
+                                                        {canEdit ? (
                                                                 <button
                                                                     type="button"
                                                                     onClick={() =>
@@ -844,12 +821,14 @@ export default function EmployeeTasks() {
                                                                     <Pencil className="h-4 w-4" /> Edit
                                                                 </button>
 
+                                                        ) : null}
 
-                                                                <button
+                                                        {canDelete ? (
+                                                            <button
                                                                     type="button"
                                                                     onClick={() =>
                                                                         openModal(
-                                                                            "delete",
+                                                                            "view",
                                                                             task
                                                                         )
                                                                     }
@@ -857,9 +836,7 @@ export default function EmployeeTasks() {
                                                                     className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-current/15 px-3 text-xs font-semibold text-red-500 transition hover:bg-red-50"
                                                                 >
                                                                     <Trash2 className="h-4 w-4" /> Delete
-                                                                </button>
-
-                                                            </>
+                                                            </button>
                                                         ) : null}
 
 

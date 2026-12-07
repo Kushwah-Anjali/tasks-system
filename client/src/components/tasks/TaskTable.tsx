@@ -1,7 +1,7 @@
 import TableScroll from "../ui/TableScroll";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
     ArrowRightLeft,
     ArrowDown,
@@ -26,6 +26,8 @@ import TaskStatusBadge, { ResponseStatusBadge } from "./TaskStatusBadge";
 import { TaskAgingBadge, TaskPriorityBadge } from "./TaskIndicators";
 import { formatTaskDate } from "./taskDateUtils";
 import type { TaskModalMode } from "./TaskWorkspaceModal";
+import { shouldOpenTaskRow } from "./taskRowNavigation";
+import { confirmAndDeleteTask } from "./taskDeletion";
 
 interface TaskTableProps {
     tasks: Task[];
@@ -89,24 +91,20 @@ export default function TaskTable({
     acceptingTaskId = null,
 }: TaskTableProps) {
     const [deletingTaskId, setDeletingTaskId] = useState<number | null>(null);
+    const navigate = useNavigate();
+    const pointerStart = useRef<{ x: number; y: number } | null>(null);
+    const handleRowClick = (event: React.MouseEvent<HTMLTableRowElement>, taskId: number) => {
+        if (!shouldOpenTaskRow({ target: event.target as HTMLElement, start: pointerStart.current, end: { x: event.clientX, y: event.clientY }, selectedText: window.getSelection()?.toString() || "" })) return;
+        pointerStart.current = null;
+        navigate(`/tasks/${taskId}`);
+    };
 
     const handleDelete = useCallback(async (task: Task) => {
-        const confirmation = await Swal.fire({
-            title: "Permanently delete this task?",
-            text: `“${task.title}” and its forwarding history will be permanently deleted. This cannot be undone.`,
-            icon: "warning",
-            showCancelButton: true,
-            confirmButtonText: "Delete permanently",
-            cancelButtonText: "Cancel",
-            confirmButtonColor: "#DC2626",
-            reverseButtons: true,
-            focusCancel: true,
-        });
-        if (!confirmation.isConfirmed || !onTaskDelete) return;
+        if (!onTaskDelete) return;
 
         setDeletingTaskId(task.id);
         try {
-            await onTaskDelete(task.id);
+            await confirmAndDeleteTask(task, (options) => Swal.fire(options), onTaskDelete);
         } catch {
             // The shared API response handler displays the safe failure result.
         } finally {
@@ -195,7 +193,7 @@ export default function TaskTable({
             id: "status",
             accessorKey: "status",
             header: ({ column }) => <SortHeader column={column}>Status</SortHeader>,
-            cell: ({ row }) => <TaskStatusBadge status={row.original.status} />,
+            cell: ({ row }) => <TaskStatusBadge status={row.original.status} assignmentStatus={row.original.assignment_status} />,
         },
         {
             id: "assignment",
@@ -219,7 +217,9 @@ export default function TaskTable({
                         task.assignment_status === "accepted" && !task.pending_assignee_id &&
                         task.status !== "submitted" && task.status !== "completed";
                     const canEdit = personalScope === "created" && task.status !== "completed";
-                    const canReview = personalScope === "created" && task.status === "submitted";
+                    const canDelete = personalScope === "created" && onTaskDelete !== undefined &&
+                        (canEdit || (task.status === "completed" && task.created_by === currentUserId));
+                    const canReview = task.status === "submitted";
                     const canSubmit = task.assigned_to === currentUserId && task.assignment_status === "accepted" &&
                         !task.pending_assignee_id && task.status !== "submitted" && task.status !== "completed";
 
@@ -232,7 +232,7 @@ export default function TaskTable({
                             <button type="button" onClick={() => onPersonalAction?.(task, "view")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#E2E8F0] px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"><Eye className="h-4 w-4" /> {canSubmit ? "View / Submit" : "View"}</button>
                             {canHandoff ? <button type="button" onClick={() => onPersonalAction?.(task, "handoff")} className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#E2E8F0] px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"><ArrowRightLeft className="h-4 w-4" /> Forward Task</button> : null}
                             {canEdit ? <button type="button" onClick={() => onTaskEdit?.(task)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#E2E8F0] px-3 text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"><Pencil className="h-4 w-4" /> Edit</button> : null}
-                            {canEdit && onTaskDelete ? <button type="button" disabled={deletingTaskId !== null} onClick={() => void handleDelete(task)} className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-100 bg-red-50 px-3 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"><Trash2 className="h-4 w-4" /> Delete</button> : null}
+                            {canDelete ? <button type="button" disabled={deletingTaskId !== null} onClick={(event) => { event.stopPropagation(); void handleDelete(task); }} className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-100 bg-red-50 px-3 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"><Trash2 className="h-4 w-4" /> Delete</button> : null}
                             {canReview ? <button type="button" onClick={() => onPersonalAction?.(task, "review")} className="inline-flex h-9 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700">Review</button> : null}
                         </div>
                     );
@@ -252,13 +252,14 @@ export default function TaskTable({
                         <button
                             type="button"
                             disabled={deletingTaskId !== null}
-                            onClick={() => void handleDelete(task)}
+                            onClick={(event) => { event.stopPropagation(); void handleDelete(task); }}
                             className="inline-flex items-center gap-2 rounded-lg border border-red-100 bg-red-50/50 px-3 py-2 text-sm font-semibold text-[#DC2626] transition-colors hover:bg-red-50 disabled:cursor-wait disabled:opacity-50"
                             aria-label={`Delete ${task.title}`} title={`Delete ${task.title}`}
                         >
                             <Trash2 className="h-4 w-4" aria-hidden="true" />
                             {deletingTaskId === task.id ? "Deleting..." : "Delete"}
                         </button>
+                        {task.status === "submitted" && onPersonalAction ? <button type="button" onClick={() => onPersonalAction(task, "review")} className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-700">Review</button> : null}
                     </div>
                 );
             },
@@ -319,7 +320,7 @@ export default function TaskTable({
                                 </td>
                             </tr>
                         ) : table.getRowModel().rows.map((row) => (
-                            <tr key={row.id} className="border-b border-[#E2E8F0] last:border-none hover:bg-[#F8FAFC]">
+                            <tr key={row.id} onPointerDown={(event) => { pointerStart.current = { x: event.clientX, y: event.clientY }; }} onClick={(event) => handleRowClick(event, row.original.id)} className="cursor-pointer border-b border-[#E2E8F0] last:border-none hover:bg-[#F8FAFC]">
                                 {row.getVisibleCells().map((cell) => (
                                     <td key={cell.id} className={cell.column.id === "title" ? "app-task-title-cell" : "px-4 py-3.5 first:pl-6 last:pr-6"}>
                                         {flexRender(cell.column.columnDef.cell, cell.getContext())}

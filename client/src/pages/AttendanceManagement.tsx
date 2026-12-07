@@ -17,15 +17,9 @@ import type {
     AttendanceStatus,
 } from "../types/attendance";
 import { getCurrentUser } from "../utils/authStorage";
+import { businessDateISO } from "../utils/businessDateTime";
 
-const getTodayIso = (): string => {
-    const today = new Date();
-    const offset = today.getTimezoneOffset() * 60_000;
-
-    return new Date(today.getTime() - offset)
-        .toISOString()
-        .slice(0, 10);
-};
+const getTodayIso = (): string => businessDateISO();
 
 const emptyEntry = (): AttendanceDraft => ({
     status: null,

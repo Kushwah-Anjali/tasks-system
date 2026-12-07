@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Bell, X } from "../ui/icons";
 import type { AppNotification } from "../../types/notification";
 import NotificationSoundControl from "./NotificationSoundControl";
+import { formatBusinessTimestamp } from "../../utils/businessDateTime";
 
 interface NotificationPanelProps {
   notifications: AppNotification[];
@@ -29,12 +30,7 @@ const getNotificationCopy = (notification: AppNotification) => ({
   message: notification.message?.replace(/\bhand[\s-]?off\b/gi, "forward") ?? null,
 });
 
-const getNotificationTime = (value: string): string => {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-};
+const getNotificationTime = (value: string): string => formatBusinessTimestamp(value);
 
 export default function NotificationPanel({
   notifications,

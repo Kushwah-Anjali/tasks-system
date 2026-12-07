@@ -1,4 +1,4 @@
-import dayjs from "dayjs";
+import { businessDateISO } from "../../utils/businessDateTime";
 
 interface WelcomeCardProps {
   name: string;
@@ -6,7 +6,7 @@ interface WelcomeCardProps {
 
 export default function WelcomeCard({ name }: WelcomeCardProps) {
   const firstName = name.trim().split(/\s+/)[0] || "there";
-  const currentDate = dayjs().format("dddd, DD MMMM YYYY");
+  const currentDate = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "2-digit", month: "long", year: "numeric" }).format(new Date(`${businessDateISO()}T12:00:00+05:30`));
 
   return (
     <div className="min-w-0">

@@ -1,5 +1,6 @@
 const db =
     require("../config/db");
+const { businessDateISO } = require("../utils/businessDateTime");
 
 
 // =====================================
@@ -72,7 +73,8 @@ const toTaskResponse = (task) => {
 
 const getTaskById = async (
     taskId,
-    connection = db.promise()
+    connection = db.promise(),
+    lockForUpdate = false
 ) => {
     const [tasks] =
         await connection.query(
@@ -80,7 +82,7 @@ const getTaskById = async (
             SELECT *
             FROM tasks
             WHERE id = ?
-            LIMIT 1
+            LIMIT 1${lockForUpdate ? " FOR UPDATE" : ""}
             `,
             [taskId]
         );
@@ -184,11 +186,19 @@ const getFullTask = async (
 // Task Details With Complete Timeline
 // =====================================
 
-const getTaskDetails = async (taskId) => {
+const getTaskDetails = async (taskId, currentUser = null) => {
     const task = await getFullTask(taskId);
 
     if (!task) {
         throw createServiceError("Task not found", 404);
+    }
+
+    if (currentUser) {
+        const allowed = currentUser.role === "manager" ||
+            task.created_by === currentUser.id ||
+            task.assigned_to === currentUser.id ||
+            task.pending_assignee_id === currentUser.id;
+        if (!allowed) throw createServiceError("You cannot view this task", 403);
     }
 
     const [handoffs] = await db.promise().query(
@@ -240,6 +250,23 @@ const getTaskDetails = async (taskId) => {
             ON previous_assignee.id = events.previous_assignee_user_id
         WHERE events.task_id = ?
         ORDER BY events.created_at ASC, events.id ASC
+        `,
+        [taskId]
+    );
+
+    const [submissionRounds] = await db.promise().query(
+        `
+        SELECT
+            rounds.id, rounds.task_id, rounds.round_number, rounds.summary,
+            rounds.submitted_by, submitter.full_name AS submitted_by_name,
+            rounds.submitted_at, rounds.decision, rounds.reviewed_by,
+            reviewer.full_name AS reviewed_by_name, rounds.reviewed_at,
+            rounds.review_instructions
+        FROM task_submission_rounds AS rounds
+        LEFT JOIN users AS submitter ON submitter.id = rounds.submitted_by
+        LEFT JOIN users AS reviewer ON reviewer.id = rounds.reviewed_by
+        WHERE rounds.task_id = ?
+        ORDER BY rounds.round_number ASC
         `,
         [taskId]
     );
@@ -329,9 +356,14 @@ const getTaskDetails = async (taskId) => {
             review_note: task.review_note,
             completed_at: task.completed_at,
         },
+        submission_rounds: submissionRounds,
         handoffs,
         timeline,
     };
+};
+
+const getTaskDetailsForUser = async (taskId, currentUser) => {
+    return getTaskDetails(taskId, currentUser);
 };
 
 // =====================================
@@ -459,7 +491,7 @@ const createTask = async (
 
                 VALUES (
                     ?, ?, ?, ?, ?,
-                    CURDATE(),
+                    ?,
                     'assigned',
                     0,
                     'pending',
@@ -474,6 +506,7 @@ const createTask = async (
                     assigned_to,
                     due_date,
                     priority,
+                    businessDateISO(),
                 ]
             );
 
@@ -705,7 +738,7 @@ const acceptTask = async (
         await connection
             .beginTransaction();
 
-        const task = await getTaskById(taskId, connection);
+        const task = await getTaskById(taskId, connection, true);
 
         if (!task) {
             throw createServiceError(
@@ -784,12 +817,13 @@ const acceptTask = async (
                     responded_at = NOW(),
 
                     assigned_date =
-                        CURDATE()
+                        ?
 
                 WHERE id = ?
                 `,
                 [
                     userId,
+                    businessDateISO(),
                     taskId,
                 ]
             );
@@ -848,6 +882,7 @@ const acceptTask = async (
             SET
                 assignment_status =
                     'accepted',
+                status = CASE WHEN status = 'assigned' THEN 'in_progress' ELSE status END,
 
                 rejection_reason = NULL,
                 responded_at = NOW()
@@ -1332,8 +1367,13 @@ const handoffTask = async (
 
 const submitTask = async (
     taskId,
-    userId
+    userId,
+    summary
 ) => {
+    summary = typeof summary === "string" ? summary.trim() : "";
+    if (!summary || summary.length > 5000) {
+        throw createServiceError("Enter a work summary of 1 to 5,000 characters", 400);
+    }
     const connection =
         await db
             .promise()
@@ -1346,7 +1386,8 @@ const submitTask = async (
         const task =
             await getTaskById(
                 taskId,
-                connection
+                connection,
+                true
             );
 
         if (!task) {
@@ -1385,25 +1426,25 @@ const submitTask = async (
             );
         }
 
-        if (
-            task.status ===
-            "completed"
-        ) {
+        if (!(["assigned", "in_progress", "changes_required"].includes(task.status))) {
             throw createServiceError(
-                "Task is already completed",
+                "Task is not in a state that can be submitted",
                 400
             );
         }
 
-        if (
-            task.status ===
-            "submitted"
-        ) {
-            throw createServiceError(
-                "Task has already been submitted",
-                400
-            );
-        }
+        const [roundRows] = await connection.query(
+            "SELECT COALESCE(MAX(round_number), 0) AS latest_round FROM task_submission_rounds WHERE task_id = ?",
+            [taskId]
+        );
+        const roundNumber = Number(roundRows[0]?.latest_round || 0) + 1;
+
+        await connection.query(
+            `INSERT INTO task_submission_rounds
+                (task_id, round_number, summary, submitted_by, submitted_at)
+             VALUES (?, ?, ?, ?, NOW())`,
+            [taskId, roundNumber, summary, userId]
+        );
 
         await connection.query(
             `
@@ -1411,7 +1452,8 @@ const submitTask = async (
 
             SET
                 status = 'submitted',
-                progress = 100
+                progress = 100,
+                review_note = NULL
 
             WHERE id = ?
             `,
@@ -1422,6 +1464,7 @@ const submitTask = async (
             taskId,
             eventType: "submitted",
             actorUserId: userId,
+            message: summary,
         });
 
         if (
@@ -1542,8 +1585,9 @@ const updateTaskProgress =
                 );
             }
 
-            const nextStatus =
-                progress === 0
+            const nextStatus = task.status === "changes_required"
+                ? "changes_required"
+                : progress === 0 && task.status === "assigned"
                     ? "assigned"
                     : "in_progress";
 
@@ -1712,7 +1756,7 @@ const updateTask = async (
                     priority = ?,
 
                     assigned_date =
-                        CURDATE(),
+                        ?,
 
                     status =
                         'assigned',
@@ -1733,6 +1777,7 @@ const updateTask = async (
                     assigned_to,
                     effectiveDueDate,
                     priority,
+                    businessDateISO(),
                     taskId,
                 ]
             );
@@ -1839,8 +1884,19 @@ const reviewTask = async (
     taskId,
     status,
     reviewNote,
-    currentUser
+    currentUser,
+    expectedRound
 ) => {
+    if (!["completed", "changes_required"].includes(status)) {
+        throw createServiceError("Unsupported task review decision", 400);
+    }
+    reviewNote = typeof reviewNote === "string" ? reviewNote.trim() : null;
+    if (reviewNote && reviewNote.length > 5000) {
+        throw createServiceError("Review instructions must be 5,000 characters or fewer", 400);
+    }
+    if (!Number.isSafeInteger(expectedRound) || expectedRound < 0) {
+        throw createServiceError("Refresh the task before submitting a review decision", 400);
+    }
     const connection =
         await db
             .promise()
@@ -1853,7 +1909,8 @@ const reviewTask = async (
         const task =
             await getTaskById(
                 taskId,
-                connection
+                connection,
+                true
             );
 
         if (!task) {
@@ -1891,6 +1948,28 @@ const reviewTask = async (
             );
         }
 
+        if (status === "changes_required" && !reviewNote?.trim()) {
+            throw createServiceError("Written instructions are required when requesting changes", 400);
+        }
+
+        const [roundRows] = await connection.query(
+            `SELECT id, round_number, decision
+             FROM task_submission_rounds
+             WHERE task_id = ?
+             ORDER BY round_number DESC
+             LIMIT 1
+             FOR UPDATE`,
+            [taskId]
+        );
+        const latestRound = roundRows[0] || null;
+        const actualRound = latestRound ? Number(latestRound.round_number) : 0;
+        if (expectedRound !== actualRound) {
+            throw createServiceError("This submission changed. Refresh the task before reviewing it.", 409);
+        }
+        if (latestRound?.decision) {
+            throw createServiceError("This submission already has a review decision", 409);
+        }
+
         if (
             status ===
             "completed"
@@ -1905,7 +1984,7 @@ const reviewTask = async (
                     review_note = ?,
                     completed_at = NOW()
 
-                WHERE id = ?
+                WHERE id = ? AND status = 'submitted'
                 `,
                 [
                     reviewNote,
@@ -1924,13 +2003,25 @@ const reviewTask = async (
                     review_note = ?,
                     completed_at = NULL
 
-                WHERE id = ?
+                WHERE id = ? AND status = 'submitted'
                 `,
                 [
                     reviewNote,
                     taskId,
                 ]
             );
+        }
+
+        if (latestRound) {
+            const [roundUpdate] = await connection.query(
+                `UPDATE task_submission_rounds
+                 SET decision = ?, reviewed_by = ?, reviewed_at = NOW(), review_instructions = ?
+                 WHERE id = ? AND decision IS NULL`,
+                [status === "completed" ? "approved" : "changes_required", currentUser.id, status === "changes_required" ? reviewNote : null, latestRound.id]
+            );
+            if (roundUpdate.affectedRows !== 1) {
+                throw createServiceError("This submission already has a review decision", 409);
+            }
         }
 
         await recordTaskEvent(connection, {
@@ -2065,7 +2156,7 @@ const getAllTasks = async (query = {}, currentUserId = null) => {
     const sortBy = readString("sortBy", "due_date");
     const sortDirection = readString("sortDirection", "asc");
 
-    if (!["active", "completed"].includes(view)) {
+    if (!["active", "completed", "needs_review"].includes(view)) {
         throw createServiceError("Invalid task view.", 400);
     }
     if (!["all", "assigned", "created"].includes(scope)) {
@@ -2104,6 +2195,8 @@ const getAllTasks = async (query = {}, currentUserId = null) => {
     const values = [];
     if (view === "completed") {
         conditions.push("tasks.status = 'completed'");
+    } else if (view === "needs_review") {
+        conditions.push("tasks.status = 'submitted'");
     } else {
         conditions.push("(tasks.status IS NULL OR tasks.status <> 'completed')");
     }
@@ -2154,15 +2247,16 @@ const getAllTasks = async (query = {}, currentUserId = null) => {
 
 // =====================================
 // Delete
-// Manager only
+// Managers retain existing deletion access. A creator may also delete their
+// completed task; assignment or review access does not grant this permission.
 // =====================================
 
 const deleteTask = async (
     taskId,
     currentUser
 ) => {
-    if (currentUser?.role !== "manager") {
-        throw createServiceError("Manager access required", 403);
+    if (!currentUser || !["manager", "employee"].includes(currentUser.role)) {
+        throw createServiceError("Task creator or manager access required", 403);
     }
 
     const connection =
@@ -2175,7 +2269,7 @@ const deleteTask = async (
             .beginTransaction();
 
         const [taskRows] = await connection.query(
-            "SELECT id FROM tasks WHERE id = ? LIMIT 1 FOR UPDATE",
+            "SELECT id, created_by, status FROM tasks WHERE id = ? LIMIT 1 FOR UPDATE",
             [taskId]
         );
 
@@ -2183,6 +2277,18 @@ const deleteTask = async (
             throw createServiceError(
                 "Task not found",
                 404
+            );
+        }
+
+        const task = taskRows[0];
+        const isManager = currentUser.role === "manager";
+        const isCreator = Number(task.created_by) === Number(currentUser.id);
+        if (!isManager && (!isCreator || task.status !== "completed")) {
+            throw createServiceError(
+                isCreator
+                    ? "Only completed tasks can be deleted by their creator"
+                    : "Only the task creator or a manager can delete this task",
+                403
             );
         }
 
@@ -2227,6 +2333,7 @@ const deleteTask = async (
 
 module.exports = {
     getTaskDetails,
+    getTaskDetailsForUser,
     createTask,
 
     getMyTasks,

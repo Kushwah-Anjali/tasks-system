@@ -57,6 +57,13 @@ router.get(
 );
 
 router.get(
+    "/my/:id/details",
+    authMiddleware,
+    taskUserMiddleware,
+    taskController.getTaskDetailsForUser
+);
+
+router.get(
     "/created-by-me",
     authMiddleware,
     taskUserMiddleware,
@@ -177,13 +184,13 @@ router.patch(
 
 // =====================================
 // Delete Task
-// Manager only
+// Managers or the creator of a completed task; checked by the service.
 // =====================================
 
 router.delete(
     "/:id",
     authMiddleware,
-    managerMiddleware,
+    taskUserMiddleware,
     taskController.deleteTask
 );
 

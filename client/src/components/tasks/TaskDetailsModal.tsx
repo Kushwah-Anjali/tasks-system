@@ -10,6 +10,7 @@ import type { Task } from "../../types/task";
 
 import Modal from "./Modal";
 import TaskStatusBadge from "./TaskStatusBadge";
+import { formatBusinessDate } from "../../utils/businessDateTime";
 
 interface TaskDetailsModalProps {
     task: Task | null;
@@ -17,23 +18,7 @@ interface TaskDetailsModalProps {
     onUpdated: (task: Task) => void;
 }
 
-const formatDate = (
-    value: string | null | undefined
-): string => {
-    if (!value) return "—";
-
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-        return value;
-    }
-
-    return date.toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-    });
-};
+const formatDate = (value: string | null | undefined): string => formatBusinessDate(value);
 
 function TaskDetailsForm({
     task,
@@ -45,16 +30,21 @@ function TaskDetailsForm({
 
     const [errorMessage, setErrorMessage] =
         useState("");
+    const [summary, setSummary] = useState("");
 
 
     if (!task) return null;
 
     const handleSubmitForReview = async () => {
+        if (!summary.trim()) {
+            setErrorMessage("Enter a work summary before submitting.");
+            return;
+        }
         try {
             setIsSubmitting(true);
             setErrorMessage("");
 
-            const updatedTask = await submitTask(task.id);
+            const updatedTask = await submitTask(task.id, summary.trim());
 
             onUpdated(updatedTask);
 
@@ -122,9 +112,16 @@ function TaskDetailsForm({
                     <div className="mt-1.5">
                         <TaskStatusBadge
                             status={task.status}
+                            assignmentStatus={task.assignment_status}
                         />
                     </div>
                 </div>
+
+                {!cannotUpdate ? <div>
+                    <label htmlFor="task-details-summary" className="mb-1.5 block text-sm font-semibold text-[#334155]">Work summary <span className="text-red-600">*</span></label>
+                    <textarea id="task-details-summary" value={summary} onChange={(event) => setSummary(event.target.value)} maxLength={5000} rows={5} className="w-full resize-y rounded-xl border border-[#E2E8F0] bg-white p-3 text-sm" placeholder="Summarize the work completed..." />
+                    <p className="mt-1 text-right text-xs text-slate-500">{summary.length}/5000</p>
+                </div> : null}
 
                 <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
 

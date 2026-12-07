@@ -40,8 +40,24 @@ export interface TaskHandoff {
 
 export interface TaskDetailsResponse {
     task: Task;
+    submission_rounds: TaskSubmissionRound[];
     handoffs: TaskHandoff[];
     timeline: TaskTimelineEvent[];
+}
+
+export interface TaskSubmissionRound {
+    id: number;
+    task_id: number;
+    round_number: number;
+    summary: string;
+    submitted_by: number;
+    submitted_by_name: string | null;
+    submitted_at: string;
+    decision: "approved" | "changes_required" | null;
+    reviewed_by: number | null;
+    reviewed_by_name: string | null;
+    reviewed_at: string | null;
+    review_instructions: string | null;
 }
 
 export type TaskTimelineEventType =
@@ -105,6 +121,8 @@ export interface Task {
 
     completed_at:
     string | null;
+
+    latest_submission_round?: number;
 }
 
 
@@ -146,4 +164,5 @@ export interface ReviewTaskPayload {
 
     review_note:
     string | null;
+    expected_round: number;
 }

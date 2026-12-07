@@ -33,14 +33,15 @@ const DEFAULT_SORT: SortingState = [{ id: "due_date", desc: false }];
 
 export default function Tasks() {
     const user = getCurrentUser();
-    const [savedListState] = useState(() => readRouteListState("manager-tasks-list", { search: "", priority: "all" as TaskPriorityFilter, view: "active" as "active" | "completed", scope: "all" as "all" | "assigned" | "created", assignedTo: "" as number | "", pageIndex: 0, pageSize: 10 as 10 | 25 | 50, sorting: DEFAULT_SORT }));
+    const [savedListState] = useState(() => readRouteListState("manager-tasks-list", { search: "", priority: "all" as TaskPriorityFilter, view: "active" as "active" | "completed" | "needs_review", scope: "all" as "all" | "assigned" | "created", assignedTo: "" as number | "", pageIndex: 0, pageSize: 10 as 10 | 25 | 50, sorting: DEFAULT_SORT }));
     const [tasks, setTasks] = useState<Task[]>([]);
     const [totalCount, setTotalCount] = useState(0);
     const [assignedTaskCount, setAssignedTaskCount] = useState(0);
     const [createdTaskCount, setCreatedTaskCount] = useState(0);
+    const [needsReviewCount, setNeedsReviewCount] = useState(0);
     const [search, setSearch] = useState(savedListState.search);
     const [priority, setPriority] = useState<TaskPriorityFilter>(savedListState.priority);
-    const [view, setView] = useState<"active" | "completed">(savedListState.view);
+    const [view, setView] = useState<"active" | "completed" | "needs_review">(savedListState.view);
     const [scope, setScope] = useState<"all" | "assigned" | "created">(savedListState.scope);
     const [assignedTo, setAssignedTo] = useState<number | "">(savedListState.assignedTo);
     const [assignees, setAssignees] = useState<TaskAssignee[]>([]);
@@ -93,9 +94,10 @@ export default function Tasks() {
 
     useEffect(() => {
         let active = true;
-        Promise.all([getManagerTasks(requestQuery), fetchPersonalCounts()])
-            .then(([result, counts]) => {
+        Promise.all([getManagerTasks(requestQuery), fetchPersonalCounts(), getManagerTasks({ ...requestQuery, view: "needs_review", page: 1 })])
+            .then(([result, counts, reviewResult]) => {
                 if (!active) return;
+                setNeedsReviewCount(reviewResult.total);
                 if (counts) {
                     setAssignedTaskCount(counts.assigned);
                     setCreatedTaskCount(counts.created);
@@ -142,7 +144,8 @@ export default function Tasks() {
     }, []);
 
     const refreshCurrentPage = useCallback(async (query = requestQuery) => {
-        const [result, counts] = await Promise.all([getManagerTasks(query), fetchPersonalCounts()]);
+        const [result, counts, reviewResult] = await Promise.all([getManagerTasks(query), fetchPersonalCounts(), getManagerTasks({ ...query, view: "needs_review", page: 1 })]);
+        setNeedsReviewCount(reviewResult.total);
         if (counts) {
             setAssignedTaskCount(counts.assigned);
             setCreatedTaskCount(counts.created);
@@ -161,9 +164,10 @@ export default function Tasks() {
         let active = true;
         const refresh = () => {
             if (document.visibilityState !== "visible") return;
-            Promise.all([getManagerTasks(requestQuery), fetchPersonalCounts()])
-                .then(([result, counts]) => {
+            Promise.all([getManagerTasks(requestQuery), fetchPersonalCounts(), getManagerTasks({ ...requestQuery, view: "needs_review", page: 1 })])
+                .then(([result, counts, reviewResult]) => {
                     if (!active) return;
+                    setNeedsReviewCount(reviewResult.total);
                     if (counts) {
                         setAssignedTaskCount(counts.assigned);
                         setCreatedTaskCount(counts.created);
@@ -199,7 +203,7 @@ export default function Tasks() {
     }, [message]);
 
     const resetPage = () => setPageIndex(0);
-    const handleViewChange = (nextView: "active" | "completed") => {
+    const handleViewChange = (nextView: "active" | "completed" | "needs_review") => {
         if (nextView === view) return;
         setView(nextView);
         resetPage();
@@ -261,7 +265,17 @@ export default function Tasks() {
     };
 
     const handleTaskDelete = async (taskId: number) => {
-        await deleteTask(taskId);
+        try {
+            await deleteTask(taskId);
+        } catch (error: unknown) {
+            setMessage({
+                type: "error",
+                text: isAxiosError<{ message?: string }>(error)
+                    ? error.response?.data?.message || "Unable to delete this task."
+                    : "Unable to delete this task.",
+            });
+            throw error;
+        }
 
         const remainingCount = Math.max(0, totalCount - 1);
         const lastValidPage = Math.max(0, Math.ceil(remainingCount / pageSize) - 1);
@@ -341,6 +355,7 @@ export default function Tasks() {
                     onPriorityChange={(value) => { setPriority(value); resetPage(); }}
                     view={view}
                     onViewChange={handleViewChange}
+                    needsReviewCount={needsReviewCount}
                     hideAssignedTo={scope === "assigned"}
                     assignees={assignees}
                     assignedTo={assignedTo}

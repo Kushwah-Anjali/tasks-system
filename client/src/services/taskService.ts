@@ -30,7 +30,7 @@ export type TaskListSortField =
 export interface ManagerTaskListQuery {
     page: number;
     pageSize: 10 | 25 | 50;
-    view: "active" | "completed";
+    view: "active" | "completed" | "needs_review";
     scope: "all" | "assigned" | "created";
     priority: TaskPriorityFilter;
     assignedTo: number | "";
@@ -269,11 +269,13 @@ export const deleteTask =
 
 export const submitTask =
     async (
-        taskId: number
+        taskId: number,
+        summary: string
     ): Promise<Task> => {
         const response =
             await api.patch<TaskResponse>(
-                `/tasks/${taskId}/submit`
+                `/tasks/${taskId}/submit`,
+                { summary }
             );
 
         return normalizeTask(response.data.task);
@@ -312,3 +314,8 @@ export const getTaskDetails =
             task: normalizeTask(response.data.task),
         };
     };
+
+export const getTaskDetailsForUser = async (taskId: number): Promise<TaskDetailsResponse> => {
+    const response = await api.get<TaskDetailsResponse>(`/tasks/my/${taskId}/details`);
+    return { ...response.data, task: normalizeTask(response.data.task) };
+};

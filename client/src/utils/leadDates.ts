@@ -30,21 +30,25 @@ export function formatLeadDate(value: string | null | undefined): string {
   const date = calendarDate(value);
   if (!date) return "Not recorded";
   const [year, month, day] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: LEAD_TIME_ZONE }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+  return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: LEAD_TIME_ZONE }).format(new Date(Date.UTC(year, month - 1, day, 12)));
 }
 
 export function formatLeadTimestamp(value: string): string {
-  const parsed = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
-    ? new Date(`${value.replace(" ", "T")}+05:30`)
-    : new Date(value);
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)) {
+    const [date, time = ""] = value.replace("T", " ").split(" ");
+    const match = /^(\d{2}):(\d{2})(?::\d{2})?/.exec(time);
+    if (!match) return `${formatLeadDate(date)} ${time} (timezone unknown)`;
+    const hour = Number(match[1]);
+    return `${formatLeadDate(date)} ${hour % 12 || 12}:${match[2]} ${hour < 12 ? "AM" : "PM"} (timezone unknown)`;
+  }
+  const parsed = new Date(value);
   if (!Number.isFinite(parsed.getTime())) return "Not recorded";
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: LEAD_TIME_ZONE }).format(parsed);
+  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: LEAD_TIME_ZONE, hour12: true }).format(parsed).replace(/\b(am|pm)\b/i, (period) => period.toUpperCase());
 }
 
 export function timestampKolkataDate(value: string): string {
-  const parsed = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
-    ? new Date(`${value.replace(" ", "T")}+05:30`)
-    : new Date(value);
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)) return "";
+  const parsed = new Date(value);
   if (!Number.isFinite(parsed.getTime())) return "";
   return new Intl.DateTimeFormat("en-CA", { timeZone: LEAD_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(parsed);
 }

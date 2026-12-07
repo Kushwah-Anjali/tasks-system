@@ -401,10 +401,16 @@ const submitTask = async (
             return;
         }
 
+        const summary = req.body?.summary;
+        if (typeof summary !== "string" || !summary.trim() || summary.trim().length > 5000) {
+            return res.status(400).json({ message: "Enter a work summary of 1 to 5,000 characters." });
+        }
+
         const task =
             await taskService.submitTask(
                 taskId,
-                req.user.id
+                req.user.id,
+                summary.trim()
             );
 
         return res.status(200).json({
@@ -587,6 +593,7 @@ const reviewTask = async (
         const {
             status,
             review_note,
+            expected_round,
         } = req.body;
 
         const allowedStatuses = [
@@ -617,13 +624,24 @@ const reviewTask = async (
             });
         }
 
+        if (review_note?.length > 5000) {
+            return res.status(400).json({ message: "Review instructions must be 5,000 characters or fewer." });
+        }
+        if (!Number.isSafeInteger(expected_round) || expected_round < 0) {
+            return res.status(400).json({ message: "Refresh the task before submitting a review decision." });
+        }
+        if (status === "changes_required" && !review_note?.trim()) {
+            return res.status(400).json({ message: "Written instructions are required when requesting changes." });
+        }
+
         const task =
             await taskService.reviewTask(
                 taskId,
                 status,
                 review_note?.trim() ||
                     null,
-                req.user
+                req.user,
+                expected_round
             );
 
         return res.status(200).json({
@@ -663,6 +681,17 @@ const getTaskDetails = async (req, res) => {
     }
 };
 
+const getTaskDetailsForUser = async (req, res) => {
+    try {
+        const taskId = getTaskId(req, res);
+        if (taskId === null) return;
+        const details = await taskService.getTaskDetailsForUser(taskId, req.user);
+        return res.status(200).json(details);
+    } catch (error) {
+        return sendError(res, error);
+    }
+};
+
 
 // =====================================
 // Manager - All Tasks
@@ -691,7 +720,7 @@ const getAllTasks = async (
 
 // =====================================
 // Delete Task
-// Manager only
+// Managers or the creator of a completed task; checked by the service.
 // =====================================
 
 const deleteTask = async (
@@ -734,6 +763,7 @@ const deleteTask = async (
 
 module.exports = {
     getTaskDetails,
+    getTaskDetailsForUser,
     createTask,
 
     getMyTasks,

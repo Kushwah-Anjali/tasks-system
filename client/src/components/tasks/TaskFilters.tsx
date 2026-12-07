@@ -14,8 +14,9 @@ interface TaskFiltersProps {
 
     priority: TaskPriorityFilter;
     onPriorityChange: (value: TaskPriorityFilter) => void;
-    view: "active" | "completed";
-    onViewChange: (view: "active" | "completed") => void;
+    view: "active" | "completed" | "needs_review";
+    onViewChange: (view: "active" | "completed" | "needs_review") => void;
+    needsReviewCount?: number;
     assignees: TaskAssignee[];
     assignedTo: number | "";
     onAssignedToChange: (value: number | "") => void;
@@ -32,6 +33,7 @@ export default function TaskFilters({
     onPriorityChange,
     view,
     onViewChange,
+    needsReviewCount = 0,
     assignees,
     assignedTo,
     onAssignedToChange,
@@ -65,6 +67,14 @@ export default function TaskFilters({
             </div>
 
             <div className="flex w-full items-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1 sm:w-auto" role="group" aria-label="Task view">
+                <button
+                    type="button"
+                    aria-pressed={view === "needs_review"}
+                    onClick={() => onViewChange("needs_review")}
+                    className={`h-9 flex-1 whitespace-nowrap rounded-lg px-3 text-sm font-semibold transition-colors sm:flex-none ${view === "needs_review" ? "bg-white text-[#1D4ED8] shadow-sm" : "text-[#64748B] hover:text-[#0F172A]"}`}
+                >
+                    Needs Review ({needsReviewCount})
+                </button>
                 <button
                     type="button"
                     aria-pressed={view === "active"}

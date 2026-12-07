@@ -1,4 +1,5 @@
 const employeeService = require("../services/employeeService");
+const { businessDateISO } = require("../utils/businessDateTime");
 
 const isValidDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -10,15 +11,9 @@ const isValidDate = (value) => {
 };
 
 const isAtLeastEighteen = (value) => {
-  const today = new Date();
-  const birthDate = new Date(`${value}T00:00:00.000Z`);
-  let age = today.getUTCFullYear() - birthDate.getUTCFullYear();
-  const monthDifference = today.getUTCMonth() - birthDate.getUTCMonth();
-  if (monthDifference < 0 ||
-    (monthDifference === 0 && today.getUTCDate() < birthDate.getUTCDate())) {
-    age -= 1;
-  }
-  return age >= 18;
+  const [year, month, day] = businessDateISO().split("-").map(Number);
+  const [birthYear, birthMonth, birthDay] = value.split("-").map(Number);
+  return year - birthYear > 18 || (year - birthYear === 18 && (month > birthMonth || (month === birthMonth && day >= birthDay)));
 };
 
 const createEmployee = async (req, res) => {

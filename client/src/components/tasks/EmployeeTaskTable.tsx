@@ -1,5 +1,8 @@
+import { useRef } from "react";
 import TableScroll from "../ui/TableScroll";
 import TaskStatusBadge from "./TaskStatusBadge";
+import { shouldOpenTaskRow } from "./taskRowNavigation";
+import { formatBusinessDate } from "../../utils/businessDateTime";
 
 import type { Task } from "../../types/task";
 
@@ -8,28 +11,13 @@ interface EmployeeTaskTableProps {
     onView: (task: Task) => void;
 }
 
-const formatDate = (
-    value: string | null | undefined
-): string => {
-    if (!value) return "—";
-
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-        return value;
-    }
-
-    return date.toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-    });
-};
+const formatDate = (value: string | null | undefined): string => formatBusinessDate(value);
 
 export default function EmployeeTaskTable({
     tasks,
     onView,
 }: EmployeeTaskTableProps) {
+    const pointerStart = useRef<{ x: number; y: number } | null>(null);
     return (
         <div className="app-glass rounded-2xl border border-[#E2E8F0]  ">
             <TableScroll label="Employee Task Table" className="">
@@ -75,7 +63,14 @@ export default function EmployeeTaskTable({
                             tasks.map((task) => (
                                 <tr
                                     key={task.id}
-                                    className="border-b border-[#E2E8F0] transition-colors last:border-none hover:bg-[#F8FAFC]"
+                                    onPointerDown={(event) => { pointerStart.current = { x: event.clientX, y: event.clientY }; }}
+                                    onClick={(event) => {
+                                        const shouldOpen = shouldOpenTaskRow({ target: event.target as HTMLElement, start: pointerStart.current, end: { x: event.clientX, y: event.clientY }, selectedText: window.getSelection()?.toString() || "" });
+                                        pointerStart.current = null;
+                                        if (!shouldOpen) return;
+                                        onView(task);
+                                    }}
+                                    className="cursor-pointer border-b border-[#E2E8F0] transition-colors last:border-none hover:bg-[#F8FAFC]"
                                 >
                                     <td className="px-6 py-3.5">
                                         <p className="text-base font-semibold text-[#0F172A]">
@@ -94,6 +89,7 @@ export default function EmployeeTaskTable({
                                             status={
                                                 task.status
                                             }
+                                            assignmentStatus={task.assignment_status}
                                         />
                                     </td>
 

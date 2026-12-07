@@ -1,7 +1,9 @@
+import { formatBusinessDate, formatBusinessTimestamp } from "../../utils/businessDateTime";
 import TaskStatusBadge, { ResponseStatusBadge as AssignmentStatusBadge } from "./TaskStatusBadge";
 import { TaskAgingBadge, TaskPriorityBadge } from "./TaskIndicators";
 import { TaskOverviewField, TaskOverviewGrid } from "./TaskOverviewGrid";
 import {
+    useEffect,
     useMemo,
     useState,
 } from "react";
@@ -11,6 +13,10 @@ import type {
 } from "react";
 
 import AppModal from "../ui/AppModal";
+import { Trash2 } from "../ui/icons";
+import { isAxiosError } from "axios";
+import Swal from "sweetalert2";
+import { confirmAndDeleteTask } from "./taskDeletion";
 
 import {
     createTask,
@@ -19,12 +25,14 @@ import {
     rejectTask,
     reviewTask,
     submitTask,
+    getTaskDetailsForUser,
     updateTask,
 } from "../../services/taskService";
 
 import type {
     Task,
     TaskAssignee,
+    TaskDetailsResponse,
 } from "../../types/task";
 
 
@@ -60,45 +68,12 @@ interface TaskWorkspaceModalProps {
 // Helpers
 // =====================================
 
-const formatDate = (
-    value:
-        | string
-        | null
-        | undefined
-): string => {
-    if (!value) {
-        return "—";
-    }
-
-    const date =
-        new Date(
-            `${value.slice(
-                0,
-                10
-            )}T00:00:00`
-        );
-
-    if (
-        Number.isNaN(
-            date.getTime()
-        )
-    ) {
-        return value;
-    }
-
-    return date.toLocaleDateString(
-        "en-IN",
-        {
-            day: "2-digit",
-            month: "short",
-            year: "numeric",
-        }
-    );
-};
+const formatDate = (value: string | null | undefined): string => formatBusinessDate(value);
 
 
 const getStatusLabel = (
-    status: Task["status"]
+    status: Task["status"],
+    assignmentStatus?: Task["assignment_status"]
 ): string => {
     const labels:
         Record<
@@ -124,6 +99,9 @@ const getStatusLabel = (
             "Completed",
     };
 
+    if (status === "submitted" || status === "under_review") return "Needs Review";
+    if (status === "in_progress") return "Working";
+    if (status === "assigned" && assignmentStatus === "accepted") return "Accepted / Working";
     return labels[status];
 };
 
@@ -214,18 +192,14 @@ function TaskWorkspaceForm({
     // ---------------------------------
 
     const [
-        reviewAction,
-        setReviewAction,
-    ] =
-        useState<
-            | "completed"
-            | "changes_required"
-        >("completed");
-
-    const [
         reviewNote,
         setReviewNote,
-    ] = useState(task?.review_note || "");
+    ] = useState("");
+    const [workSummary, setWorkSummary] = useState("");
+    const [taskDetails, setTaskDetails] = useState<TaskDetailsResponse | null>(null);
+    const [detailsFailed, setDetailsFailed] = useState(false);
+    const [detailsRetry, setDetailsRetry] = useState(0);
+    const isLoadingDetails = Boolean(task && (mode === "view" || mode === "review") && !taskDetails && !detailsFailed);
 
 
     // ---------------------------------
@@ -241,6 +215,15 @@ function TaskWorkspaceForm({
         errorMessage,
         setErrorMessage,
     ] = useState("");
+
+    useEffect(() => {
+        if (!task || (mode !== "view" && mode !== "review")) return;
+        let active = true;
+        getTaskDetailsForUser(task.id)
+            .then((details) => { if (active) setTaskDetails(details); })
+            .catch(() => { if (active) { setDetailsFailed(true); setErrorMessage("Unable to load task submission history."); } })
+        return () => { active = false; };
+    }, [detailsRetry, mode, task]);
 
 
     // =====================================
@@ -537,6 +520,21 @@ function TaskWorkspaceForm({
             }
         };
 
+    const handleDeleteWithConfirmation = async () => {
+        if (!task || task.status !== "completed" || task.created_by !== currentUserId) return;
+        try {
+            setIsSaving(true);
+            setErrorMessage("");
+            const deleted = await confirmAndDeleteTask(task, (options) => Swal.fire(options), deleteTask);
+            if (!deleted) return;
+            onSuccess("Task deleted successfully.");
+        } catch {
+            setErrorMessage("Unable to delete task.");
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
 
     // =====================================
     // Submit
@@ -549,12 +547,19 @@ function TaskWorkspaceForm({
                 return;
             }
 
+            const summary = workSummary.trim();
+            if (!summary || summary.length > 5000) {
+                setErrorMessage("Enter a work summary of 1 to 5,000 characters.");
+                return;
+            }
+
             try {
                 setIsSaving(true);
                 setErrorMessage("");
 
                 await submitTask(
-                    task.id
+                    task.id,
+                    summary
                 );
 
                 onSuccess(
@@ -563,9 +568,9 @@ function TaskWorkspaceForm({
 
                 onClose();
 
-            } catch {
+            } catch (error: unknown) {
                 setErrorMessage(
-                    "Unable to submit work."
+                    isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || "Unable to submit work." : "Unable to submit work."
                 );
 
             } finally {
@@ -579,15 +584,14 @@ function TaskWorkspaceForm({
     // =====================================
 
     const handleReview =
-        async () => {
+        async (decision: "completed" | "changes_required") => {
 
             if (!task) {
                 return;
             }
 
             if (
-                reviewAction ===
-                    "changes_required" &&
+                decision === "changes_required" &&
                 !reviewNote.trim()
             ) {
                 setErrorMessage(
@@ -604,17 +608,17 @@ function TaskWorkspaceForm({
                 await reviewTask(
                     task.id,
                     {
-                        status:
-                            reviewAction,
+                        status: decision,
 
                         review_note:
                             reviewNote.trim() ||
                             null,
+                        expected_round: taskDetails?.submission_rounds.at(-1)?.round_number ?? 0,
                     }
                 );
 
                 onSuccess(
-                    reviewAction ===
+                    decision ===
                         "completed"
                         ? "Task completed."
                         : "Changes requested."
@@ -622,9 +626,9 @@ function TaskWorkspaceForm({
 
                 onClose();
 
-            } catch {
+            } catch (error: unknown) {
                 setErrorMessage(
-                    "Unable to review task."
+                    isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || "Unable to review task." : "Unable to review task."
                 );
 
             } finally {
@@ -774,27 +778,12 @@ function TaskWorkspaceForm({
         );
     }
 
-
-    if (
-        mode === "review"
-    ) {
+    if (mode === "view" && task?.status === "completed" && task.created_by === currentUserId) {
         footer = (
-            <ModalButtons
-                onCancel={
-                    onClose
-                }
-                actionLabel={
-                    isSaving
-                        ? "Saving..."
-                        : "Save Review"
-                }
-                onAction={() =>
-                    void handleReview()
-                }
-                disabled={
-                    isSaving
-                }
-            />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+                <button type="button" onClick={onClose} disabled={isSaving} className="rounded-xl border border-[#E2E8F0] px-4 py-2.5 text-sm font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-60">Close</button>
+                <button type="button" onClick={() => void handleDeleteWithConfirmation()} disabled={isSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"><Trash2 className="h-4 w-4" weight="bold" />Delete</button>
+            </div>
         );
     }
 
@@ -828,6 +817,7 @@ function TaskWorkspaceForm({
                         {
                             errorMessage
                         }
+                        {detailsFailed ? <button type="button" onClick={() => { setErrorMessage(""); setDetailsFailed(false); setDetailsRetry((value) => value + 1); }} className="ml-3 font-semibold underline">Retry</button> : null}
                     </div>
                 ) : null}
 
@@ -912,7 +902,7 @@ function TaskWorkspaceForm({
                                                 employee.id
                                             }
                                         >
-                                            {employee.full_name} — {employee.role === "manager" ? "Manager" : "Employee"}
+                                            {employee.full_name} â€” {employee.role === "manager" ? "Manager" : "Employee"}
                                         </option>
                                     )
                                 )}
@@ -969,7 +959,7 @@ function TaskWorkspaceForm({
                                         }
                                     </h3>
 
-                                    <div className="mt-3"><TaskStatusBadge status={task.status} /></div>
+                                    <div className="mt-3"><TaskStatusBadge status={task.status} assignmentStatus={task.assignment_status} /></div>
                                 </div>
 
                                 <AssignmentStatusBadge
@@ -1001,7 +991,7 @@ function TaskWorkspaceForm({
                                 {formatDate(task.assigned_date)}
                             </TaskOverviewField>
                             <TaskOverviewField label="Task Status">
-                                {getStatusLabel(task.status)}
+                                {getStatusLabel(task.status, task.assignment_status)}
                             </TaskOverviewField>
                             <TaskOverviewField label="Priority">
                                 <TaskPriorityBadge priority={task.priority} />
@@ -1009,7 +999,27 @@ function TaskWorkspaceForm({
                             <TaskOverviewField label="Acceptance">
                                 {getAssignmentLabel(task.assignment_status)}
                             </TaskOverviewField>
+                            {task.assignment_status === "accepted" && task.responded_at ? <TaskOverviewField label="Accepted at">{formatBusinessTimestamp(task.responded_at)}</TaskOverviewField> : null}
+                            {task.completed_at ? <TaskOverviewField label="Completed at">{formatBusinessTimestamp(task.completed_at)}</TaskOverviewField> : null}
                         </TaskOverviewGrid>
+
+                        {(isLoadingDetails || taskDetails?.submission_rounds.length || task.status === "submitted") ? (
+                            <section className="rounded-xl border border-violet-200 bg-violet-50/60 p-4" aria-label="Submission history">
+                                <h3 className="font-semibold text-violet-950">Submission history</h3>
+                                {isLoadingDetails ? <p className="mt-2 text-sm text-violet-800">Loading submission history...</p> : null}
+                                {!isLoadingDetails && task.status === "submitted" && !taskDetails?.submission_rounds.length ? <p className="mt-2 text-sm text-violet-900">No submission summary recorded for this older task.</p> : null}
+                                {taskDetails?.submission_rounds.map((round) => (
+                                    <article key={round.id} className="mt-3 rounded-lg border border-violet-200 bg-white p-4">
+                                        <p className="text-sm font-semibold text-slate-900">Round {round.round_number} Â· {round.submitted_by_name || `User #${round.submitted_by}`} Â· {formatBusinessTimestamp(round.submitted_at)}</p>
+                                        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{round.summary}</p>
+                                        {round.decision ? <p className="mt-3 text-xs font-semibold text-slate-600">{round.decision === "approved" ? "Approved" : "Changes requested"}{round.reviewed_by_name ? ` by ${round.reviewed_by_name}` : ""}{round.reviewed_at ? ` Â· ${formatBusinessTimestamp(round.reviewed_at)}` : ""}</p> : <p className="mt-3 text-xs font-semibold text-violet-800">Awaiting review</p>}
+                                        {round.review_instructions ? <p className="mt-2 whitespace-pre-wrap text-sm text-orange-900">Instructions: {round.review_instructions}</p> : null}
+                                    </article>
+                                ))}
+                            </section>
+                        ) : null}
+
+                        {task.status === "changes_required" && task.review_note && !taskDetails?.submission_rounds.length ? <div className="rounded-xl border border-orange-200 bg-orange-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-orange-800">Change instructions</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-orange-950">{task.review_note}</p></div> : null}
 
 
                         {/* Pending Handoff */}
@@ -1066,11 +1076,14 @@ function TaskWorkspaceForm({
                             "submitted" &&
                         task.status !==
                             "completed" ? (
-
+                            <div className="flex flex-col gap-2">
+                            <label htmlFor="task-work-summary" className="block text-sm font-semibold text-[#334155]">Work summary <span className="text-red-600">*</span></label>
+                            <textarea id="task-work-summary" value={workSummary} onChange={(event) => setWorkSummary(event.target.value)} maxLength={5000} rows={5} placeholder="Summarize the work completed..." className={textareaClass} aria-required="true" />
+                            <p className="text-right text-xs text-slate-500">{workSummary.length}/5000</p>
                             <button
                                 type="button"
                                 disabled={
-                                    isSaving
+                                    isSaving || !workSummary.trim()
                                 }
                                 onClick={() =>
                                     void handleSubmit()
@@ -1083,6 +1096,7 @@ function TaskWorkspaceForm({
                                         : "Submit Work"
                                 }
                             </button>
+                            </div>
 
                         ) : null}
 
@@ -1111,7 +1125,6 @@ function TaskWorkspaceForm({
                             </p>
 
                         </div>
-
 
                         <div>
                             <label className="mb-1.5 block text-sm font-semibold text-[#334155]">
@@ -1216,7 +1229,7 @@ function TaskWorkspaceForm({
                                                     employee.id
                                                 }
                                             >
-                                                {employee.full_name} — {employee.role === "manager" ? "Manager" : "Employee"}
+                                                {employee.full_name} â€” {employee.role === "manager" ? "Manager" : "Employee"}
                                             </option>
                                         )
                                     )}
@@ -1243,7 +1256,7 @@ function TaskWorkspaceForm({
                                     )
                                 }
                                 rows={5}
-                                placeholder="Write your reply…"
+                                placeholder="Write your replyâ€¦"
                                 className={
                                     textareaClass
                                 }
@@ -1306,45 +1319,20 @@ function TaskWorkspaceForm({
 
                         </div>
 
-
-                        <div>
-                            <label className="mb-1.5 block text-sm font-semibold text-[#334155]">
-                                Review decision
-                            </label>
-
-                            <select
-                                value={
-                                    reviewAction
-                                }
-                                onChange={(
-                                    event
-                                ) =>
-                                    setReviewAction(
-                                        event
-                                            .target
-                                            .value as
-                                        | "completed"
-                                        | "changes_required"
-                                    )
-                                }
-                                className={
-                                    fieldClass
-                                }
-                            >
-                                <option value="completed">
-                                    Complete Task
-                                </option>
-
-                                <option value="changes_required">
-                                    Request Changes
-                                </option>
-                            </select>
-                        </div>
+                        {isLoadingDetails ? <p role="status" className="text-sm text-slate-600">Loading submission...</p> : null}
+                        {!isLoadingDetails && !taskDetails?.submission_rounds.length ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No submission summary recorded for this older task.</div> : null}
+                        {taskDetails?.submission_rounds.length ? (() => {
+                            const round = taskDetails.submission_rounds[taskDetails.submission_rounds.length - 1];
+                            return <article className="rounded-xl border border-violet-200 bg-violet-50 p-4">
+                                <p className="text-sm font-semibold text-violet-950">Round {round.round_number} Â· {round.submitted_by_name || `User #${round.submitted_by}`} Â· {formatBusinessTimestamp(round.submitted_at)}</p>
+                                <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">{round.summary}</p>
+                            </article>;
+                        })() : null}
 
 
                         <div>
                             <label className="mb-1.5 block text-sm font-semibold text-[#334155]">
-                                Review note
+                                Change instructions <span className="font-normal text-slate-500">(required when requesting changes)</span>
                             </label>
 
                             <textarea
@@ -1361,16 +1349,18 @@ function TaskWorkspaceForm({
                                     )
                                 }
                                 rows={5}
-                                placeholder={
-                                    reviewAction ===
-                                    "changes_required"
-                                        ? "Explain what needs to be changed..."
-                                        : "Optional completion note..."
-                                }
+                                maxLength={5000}
+                                placeholder="Explain what needs to change. This is optional when approving."
                                 className={
                                     textareaClass
                                 }
                             />
+                        </div>
+
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                            <button type="button" onClick={onClose} disabled={isSaving} className="rounded-xl border border-[#E2E8F0] px-4 py-2.5 text-sm font-semibold text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-60">Cancel</button>
+                            <button type="button" onClick={() => void handleReview("changes_required")} disabled={isSaving || isLoadingDetails || !taskDetails || !reviewNote.trim()} className="rounded-xl border border-orange-300 bg-orange-50 px-4 py-2.5 text-sm font-semibold text-orange-900 disabled:opacity-50">{isSaving ? "Saving..." : "Request Changes"}</button>
+                            <button type="button" onClick={() => void handleReview("completed")} disabled={isSaving || isLoadingDetails || !taskDetails} className="rounded-xl bg-green-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">{isSaving ? "Saving..." : "Approve & Complete"}</button>
                         </div>
 
                     </>

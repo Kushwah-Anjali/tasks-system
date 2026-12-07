@@ -4,6 +4,7 @@ import type {
     RecentAttendanceStatus,
 } from "../../services/dashboardService";
 import ExportExcelButton from "../ui/ExportExcelButton";
+import { formatWallTime } from "../../utils/businessDateTime";
 
 interface RecentAttendanceProps {
     rows: RecentAttendanceRecord[];
@@ -46,9 +47,9 @@ const getInitials = (name: string): string =>
 const formatLateTime = (
     value: string | null
 ): string => {
-    if (!value) return "—";
+    if (!value) return "â€”";
 
-    return value.slice(0, 5);
+    return formatWallTime(value);
 };
 
 export default function RecentAttendance({
@@ -151,7 +152,7 @@ export default function RecentAttendance({
                                             {row.is_late === 1
                                                 ? `Late${
                                                       row.late_time
-                                                          ? ` · ${formatLateTime(
+                                                          ? ` Â· ${formatLateTime(
                                                                 row.late_time
                                                             )}`
                                                           : ""
@@ -162,7 +163,7 @@ export default function RecentAttendance({
 
                                         <td className="px-6 py-3.5 text-right text-sm text-[#334155]">
                                             {row.marked_by_name ||
-                                                "—"}
+                                                "â€”"}
                                         </td>
                                     </tr>
                                 );

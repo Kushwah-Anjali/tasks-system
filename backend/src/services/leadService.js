@@ -19,7 +19,7 @@ const SORT_COLUMNS = {
   assignedToName: "(SELECT GROUP_CONCAT(assigned_user.full_name ORDER BY assigned_user.full_name SEPARATOR ', ') FROM lead_assignments assigned_work INNER JOIN users assigned_user ON assigned_user.id = assigned_work.user_id WHERE assigned_work.lead_id = l.id AND assigned_work.ended_at IS NULL)",
   latestRemark: "l.latest_remark",
   referral: "CONCAT_WS(' ', NULLIF(l.source, ''), NULLIF(l.source_detail, ''), NULLIF((SELECT source_member.full_name FROM users source_member WHERE source_member.id = l.source_team_member_user_id), ''), NULLIF(l.referred_by, ''), NULLIF(l.referrer_phone, ''), NULLIF(l.channel_partner, ''), NULLIF(l.suryamitra, ''))",
-  ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(l.completed_at) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, COALESCE(DATE(l.created_at), l.lead_date)))",
+  ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(l.completed_at) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, l.lead_date))",
 };
 
 // All cooperating lead transactions acquire this before lead/assignment locks.
@@ -374,7 +374,7 @@ const kolkataDate = (value) => {
 };
 
 const leadAgeDays = (row) => {
-  const start = dateOrdinal(kolkataDate(row.created_at)) ?? dateOrdinal(row.lead_date);
+  const start = dateOrdinal(row.lead_date);
   const endDate = row.status === "Completed" && row.completed_at ? kolkataDate(row.completed_at) : policy.todayInKolkata();
   const end = dateOrdinal(endDate);
   return start === null || end === null ? null : Math.max(0, end - start);
@@ -806,7 +806,12 @@ const createLead = async (input, user, requestKey) => {
     if (data.assignedToId !== null) employee = await getActiveSalesEmployee(connection, data.assignedToId, true);
     const status = employee ? "Follow-up" : "Pending";
     const createdAt = new Date();
-    const createdAtUtc = createdAt.toISOString().slice(0, 19).replace("T", " ");
+    // leads.created_at is a timezone-naive DATETIME and Lead age/display
+    // interpret its calendar fields as Asia/Kolkata wall time.
+    const createdAtKolkata = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    }).format(createdAt).replace("T", " ");
     const leadDate = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
     }).format(createdAt);
@@ -820,7 +825,7 @@ const createLead = async (input, user, requestKey) => {
       [data.customerName, data.phone, data.alternatePhone || null, data.address, data.source, data.sourceDetail, data.sourceTeamMemberId, 2, data.referredBy || null, data.referrerPhone || null,
         data.channelPartner || null, data.suryamitra || null, data.leadType, sales.id, employee ? sales.id : null, leadDate,
         data.initialRemark, data.initialRemark, null, status, user.id,
-        employee?.id || null, employee ? sales.id : null, requestKey, createdAtUtc]
+        employee?.id || null, employee ? sales.id : null, requestKey, createdAtKolkata]
     );
     const leadId = result.insertId;
     const assignmentId = employee ? await insertAssignment(connection, { leadId, employee, departmentId: sales.id, type: "sales", actorId: user.id, instruction: "New Sales follow-up." }) : null;

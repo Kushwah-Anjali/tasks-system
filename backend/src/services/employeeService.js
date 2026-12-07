@@ -1,5 +1,6 @@
 const bcrypt = require("bcrypt");
 const db = require("../config/db");
+const { businessDateISO } = require("../utils/businessDateTime");
 
 const employeeSelect = `
   SELECT
@@ -94,7 +95,7 @@ const createEmployee = async (employeeData) => {
 
     const userId = userResult.insertId;
     const registrationNumber =
-      `EMP-${new Date().getFullYear()}-${String(userId).padStart(4, "0")}`;
+      `EMP-${businessDateISO().slice(0, 4)}-${String(userId).padStart(4, "0")}`;
 
     await connection.query(
       `INSERT INTO employees

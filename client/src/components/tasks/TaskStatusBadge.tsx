@@ -10,9 +10,16 @@ const statuses: Record<TaskStatus, { label: string; tone: StatusTone }> = {
     completed: { label: "Completed", tone: "success" },
 };
 
-export default function TaskStatusBadge({ status, prominent = false, wrap = false }: { status: TaskStatus; prominent?: boolean; wrap?: boolean }) {
+export default function TaskStatusBadge({ status, assignmentStatus, prominent = false, wrap = false }: { status: TaskStatus; assignmentStatus?: "pending" | "accepted" | "rejected"; prominent?: boolean; wrap?: boolean }) {
     const config = statuses[status];
-    return <StatusBadge tone={config.tone} prominent={prominent} wrap={wrap}>{config.label}</StatusBadge>;
+    const label = status === "submitted" || status === "under_review"
+        ? "Needs Review"
+        : status === "in_progress"
+            ? "Working"
+            : status === "assigned" && assignmentStatus === "accepted"
+                ? "Accepted / Working"
+                : config.label;
+    return <StatusBadge tone={config.tone} prominent={prominent} wrap={wrap}>{label}</StatusBadge>;
 }
 
 const responses: Record<HandoffStatus, { label: string; tone: StatusTone }> = {

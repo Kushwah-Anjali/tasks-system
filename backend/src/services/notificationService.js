@@ -22,7 +22,7 @@ const getNotifications = async (
                 n.link,
                 CASE WHEN n.type IN (${scheduleNoticeTypes}) AND completed_schedule_lead.id IS NOT NULL THEN 1 ELSE n.is_read END AS is_read,
                 n.read_at,
-                n.created_at,
+                UNIX_TIMESTAMP(n.created_at) AS created_at_unix,
                 assignment_link.id AS lead_assignment_id,
                 assignment_link.ended_at AS lead_assignment_ended_at
              FROM notifications n
@@ -53,6 +53,9 @@ const getNotifications = async (
     return {
         notifications: notifications.map((notification) => ({
             ...notification,
+            created_at: Number.isFinite(Number(notification.created_at_unix))
+                ? new Date(Number(notification.created_at_unix) * 1000).toISOString()
+                : null,
             link: notification.type?.startsWith("lead_") && notification.reference_id && notification.lead_assignment_id
                 ? notification.lead_assignment_ended_at
                     ? `/employee-leads/${notification.reference_id}/history/${notification.lead_assignment_id}`

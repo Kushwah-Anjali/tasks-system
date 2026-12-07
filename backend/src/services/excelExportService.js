@@ -16,7 +16,7 @@ const createWorkbookFile = async ({ sheetName, columns, filters, rows }) => {
   const filePath = path.join(os.tmpdir(), `tasks-export-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.xlsx`);
   const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: filePath, useStyles: true, useSharedStrings: false });
   const sheet = workbook.addWorksheet(sheetName.slice(0, 31), { views: [{ state: "frozen", ySplit: 2 }] });
-  sheet.columns = columns.map((column) => ({ key: column.key, width: column.width || 18, style: column.wrap ? { alignment: { wrapText: true, vertical: "top" } } : undefined }));
+  sheet.columns = columns.map((column) => ({ key: column.key, width: column.width || 18, style: { ...(column.numFmt ? { numFmt: column.numFmt } : {}), ...(column.wrap ? { alignment: { wrapText: true, vertical: "top" } } : {}) } }));
   const metadata = sheet.addRow([`Exported ${new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(new Date())} (Asia/Kolkata) - ${filters || "All records"}`]);
   metadata.font = { italic: true, color: { argb: "FF475569" } };
   metadata.commit();
