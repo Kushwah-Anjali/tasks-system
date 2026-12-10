@@ -69,7 +69,7 @@ export default function TableScroll({ children, label = "Table", className = "" 
     };
   }, []);
 
-  return <div ref={ref} className={`app-table-scroll lead-table-scroll ${className}`} role="region" aria-label={`${label}. Scroll in both directions; drag with a mouse to pan, or Shift-drag to select text.`} tabIndex={0}
+  return <div ref={ref} className={`app-table-scroll ${className}`} role="region" aria-label={`${label}. Scroll in both directions; drag with a mouse to pan, or Shift-drag to select text.`} tabIndex={0}
     onClickCapture={(event) => {
       if (suppressClick.current) {
         suppressClick.current = false;

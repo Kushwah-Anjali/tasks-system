@@ -1,4 +1,5 @@
 import type { ExpenseDetail } from "../../services/expenseService";
+import TableScroll from "../ui/TableScroll";
 import { formatBusinessDate, formatBusinessTimestamp } from "../../utils/businessDateTime";
 import { expenseStatusLabel } from "../../utils/expenseStatus";
 
@@ -52,9 +53,9 @@ export default function ExpenseDetailsDialog({ detail, loading, onClose }: Expen
           <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-800">View History</summary>
           <div className="border-t border-slate-200 p-3">
             {detail.receipt && <p className="mb-3 text-sm"><a href={`/api/expenses/receipts/${detail.receipt.id}`} className="font-semibold text-blue-700 underline">Download existing attachment</a></p>}
-            {detail.events.length === 0 ? <p className="text-sm text-slate-600">No history is available.</p> : <div className="overflow-x-auto">
+            {detail.events.length === 0 ? <p className="text-sm text-slate-600">No history is available.</p> : <TableScroll label="Expense event history" className="rounded-lg border border-slate-200">
               <table className="w-full min-w-[520px] text-left text-sm">
-                <thead className="bg-slate-50"><tr><th scope="col" className="px-2 py-2">Date and Time</th><th scope="col" className="px-2 py-2">Person</th><th scope="col" className="px-2 py-2">Action</th><th scope="col" className="px-2 py-2">Comment</th></tr></thead>
+                <thead className="bg-slate-50"><tr><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Date and Time</th><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Person</th><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Action</th><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Comment</th></tr></thead>
                 <tbody>{detail.events.filter((event) => actionLabels[event.action]).map((event) => {
                   const earlier = detail.versions.find((version) => version.version_number === event.version_number && version.version_number < detail.current_version);
                   const comment = event.action === "return" ? event.reason : null;
@@ -66,7 +67,7 @@ export default function ExpenseDetailsDialog({ detail, loading, onClose }: Expen
                   </tr>;
                 })}</tbody>
               </table>
-            </div>}
+            </TableScroll>}
           </div>
         </details>
       </>}

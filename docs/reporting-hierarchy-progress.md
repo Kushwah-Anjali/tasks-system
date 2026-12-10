@@ -83,6 +83,13 @@ For diagnostics inside the normal live backend process, set `DB_DIAGNOSTICS=true
 - Client `npm.cmd test`: **17 passed**. TypeScript/production build passed. Targeted ESLint reported **0 errors and 1 React Compiler warning** at the existing TanStack `useReactTable()` integration. The production bundle was built with `VITE_API_BASE_URL` unset and retained `/api`; Vite emitted the existing large-chunk advisory (~1.27 MB minified).
 - A browser automation tool was unavailable in this session, so visual/browser navigation checks were not performed. No production database, data, migration, or deployment was touched.
 
+## Frontend table scrolling consistency (2026-12-10)
+
+- Promoted the Leads table's bounded, two-axis native scroll pattern into the shared `TableScroll` wrapper. Every wrapped table now gets a width-constrained `min-width: 0` container, a responsive maximum height of `min(60dvh, 640px)`, native horizontal/vertical scrolling, touch momentum, keyboard focus, and sticky headers. The maximum height leaves short tables content-sized; pagination remains outside existing wrappers.
+- Kept Leads-specific cell/row styling on `LeadTableScroll`. Employees, manager/team task and attendance tables, grouped/person/personal expense history, scheduled Leads, and account management inherit the shared behavior. Added the shared wrapper to the Active Managers table and expense event-history table, which previously only had horizontal overflow or none.
+- Added a readable minimum width to the account table at tablet widths. Existing mobile card layouts remain in place for account management, scheduled Leads, attendance management, and attendance history. Existing sticky action/history cells, row navigation, filters, sorting, pagination, and action handlers remain attached to their existing tables.
+- Verification: frontend TypeScript (`npx.cmd tsc -b --pretty false`) **passed**; targeted ESLint on the shared wrapper, Leads wrapper, expense details/history, manager directory, and account table **0 errors, 1 existing TanStack `useReactTable()` React Compiler warning**; frontend production build (`npm.cmd run build`) **passed** with the existing large JavaScript chunk advisory (~1.27 MB minified). Interactive browser tooling was unavailable, so desktop, narrow-laptop, mobile, scrolling, and row-click behavior were not manually exercised at these widths. No backend, API, permission, dependency, schema, migration, or deployment changes were made.
+
 ## Historical feature checkpoints
 
 The remaining sections are chronological implementation notes from earlier checkpoints. Their test counts, prerequisites, and deployment descriptions are historical snapshots; use the release audit at the top of this document for current readiness.
