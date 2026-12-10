@@ -3,6 +3,7 @@ import {
     Navigate,
     Route,
     Routes,
+    useLocation,
 } from "react-router-dom";
 
 import ProtectedRoute from "./components/auth/ProtectedRoute";
@@ -24,6 +25,10 @@ import EmployeeLeads from "./pages/EmployeeLeads";
 import EmployeeLeadDetails from "./pages/EmployeeLeadDetails";
 import ScheduledLeads from "./pages/ScheduledLeads";
 import EmployeeAssignmentHistory from "./pages/EmployeeAssignmentHistory";
+import MyTeam from "./pages/MyTeam";
+import MyAttendance from "./pages/MyAttendance";
+import MyExpenses from "./pages/MyExpenses";
+import { legacyExpenseDestination } from "./utils/expenseNavigation";
 
 import { getCurrentUser } from "./utils/authStorage";
 import ResultNavigationBridge from "./components/layout/ResultNavigationBridge";
@@ -53,6 +58,14 @@ function HomeRedirect() {
         />
     );
 }
+
+function TeamEmployeeCreationGate() {
+    const user=getCurrentUser();
+    if(!user||!(user.role==="manager"||(user.role==="department_manager"&&user.can_add_team_employees))) return <HomeRedirect/>;
+    return <AddEmployee/>;
+}
+function ExpenseAccessGate(){const user=getCurrentUser();const location=useLocation();if(!user||!(user.role==="manager"||user.role==="employee"||user.role==="department_manager"))return <HomeRedirect/>;const legacyDestination=legacyExpenseDestination(user.role,location.pathname,location.search);if(legacyDestination)return <Navigate to={legacyDestination} replace/>;return <MyExpenses/>;}
+function ExpenseManagementGate(){const user=getCurrentUser();if(user?.role!=="manager")return <HomeRedirect/>;return <MyExpenses managementOnly/>;}
 
 export default function App() {
     return (
@@ -116,8 +129,8 @@ export default function App() {
             <Route
                 path="/employees/new"
                 element={
-                    <ProtectedRoute allowedRole="manager">
-                        <AddEmployee />
+                    <ProtectedRoute>
+                        <TeamEmployeeCreationGate />
                     </ProtectedRoute>
                 }
             />
@@ -154,6 +167,10 @@ export default function App() {
             />
 
             <Route path="/managers" element={<ProtectedRoute allowedRole="manager"><Managers /></ProtectedRoute>} />
+            <Route path="/my-team" element={<ProtectedRoute allowedRole="department_manager"><MyTeam /></ProtectedRoute>} />
+            <Route path="/my-attendance" element={<ProtectedRoute allowedRole="employee"><MyAttendance /></ProtectedRoute>} />
+            <Route path="/my-expenses" element={<ProtectedRoute><ExpenseAccessGate /></ProtectedRoute>} />
+            <Route path="/expense-management" element={<ProtectedRoute allowedRole="manager"><ExpenseManagementGate /></ProtectedRoute>} />
 {/* Employee routes */}
             <Route
                 path="/employee-dashboard"

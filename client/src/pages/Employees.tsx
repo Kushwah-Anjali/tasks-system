@@ -22,6 +22,9 @@ import {
     updateEmployee,
     deactivateEmployee,
     updateAttendancePermission,
+    updateTeamPermissions,
+    getReportingOptions,
+    type ReportingOption,
 } from "../services/employeeService";
 
 import type {
@@ -82,6 +85,7 @@ export default function Employees() {
 
     const [form, setForm] = useState<UpdateEmployeeInput | null>(null);
     const [departmentOptions, setDepartmentOptions] = useState<Department[]>([]);
+    const [reportingOptions, setReportingOptions] = useState<ReportingOption[]>([]);
     const [departmentsError, setDepartmentsError] = useState("");
     const [modalError, setModalError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -94,6 +98,7 @@ export default function Employees() {
             setDepartmentsError("Unable to load departments. The current department will be preserved.");
         });
     }, []);
+    useEffect(() => { getReportingOptions().then(setReportingOptions).catch(() => setDepartmentsError("Unable to load reporting managers.")); }, []);
 
     useEffect(() => {
         const loadEmployees = async () => {
@@ -230,6 +235,22 @@ export default function Employees() {
             }
         };
 
+    const handleTeamPermissionChange = async (employee: Employee, key: "canManageTeamAttendance" | "canReviewTeamExpenses" | "canAddTeamEmployees", value: boolean) => {
+        const next = { canManageTeamAttendance: employee.canManageTeamAttendance, canReviewTeamExpenses: employee.canReviewTeamExpenses, canAddTeamEmployees: employee.canAddTeamEmployees, [key]: value };
+        try {
+            setUpdatingPermissionUserId(employee.id);
+            await updateTeamPermissions(employee.id, { canManageTeamAttendance: next.canManageTeamAttendance, canReviewTeamExpenses: next.canReviewTeamExpenses, canAddTeamEmployees: next.canAddTeamEmployees });
+            setEmployees(items => items.map(item => item.id === employee.id ? { ...item, ...next } : item));
+            setSelectedEmployee(current => current?.id === employee.id ? { ...current, ...next } : current);
+        } catch (cause) {
+            const responseMessage = cause && typeof cause === "object" && "response" in cause
+                ? (cause as { response?: { data?: { message?: unknown } } }).response?.data?.message
+                : undefined;
+            setErrorMessage(typeof responseMessage === "string" ? responseMessage : `Unable to update team permissions for ${employee.fullName}.`);
+        }
+        finally { setUpdatingPermissionUserId(null); }
+    };
+
     const openEmployeeModal = (employee: Employee, mode: EmployeeModalMode) => {
         setSelectedEmployee(employee);
         setModalMode(mode);
@@ -239,6 +260,7 @@ export default function Employees() {
             registrationNumber: employee.registrationNumber, departmentId: employee.departmentId,
             designation: employee.designation, joiningDate: employee.joiningDate?.slice(0, 10) || null,
             dateOfBirth: employee.dateOfBirth?.slice(0, 10) || null, isActive: employee.status === "Active",
+            role: employee.role, reports_to_user_id: employee.reportsToUserId,
         });
     };
     const handleViewEmployee = (employee: Employee) => openEmployeeModal(employee, "view");
@@ -379,7 +401,7 @@ export default function Employees() {
                             ["Phone", selectedEmployee.phone], ["Registration Number", selectedEmployee.registrationNumber],
                             ["Department", selectedEmployee.department], ["Designation", selectedEmployee.designation],
                             ["Joining Date", selectedEmployee.joiningDate], ["Date of Birth", selectedEmployee.dateOfBirth],
-                            ["Status", selectedEmployee.status],
+                            ["Status", selectedEmployee.status], ["Role", selectedEmployee.role === "department_manager" ? "Department Manager" : "Employee"], ["Reports to", selectedEmployee.reportsToName],
                             ["Attendance Access", (employees.find(item => item.id === selectedEmployee.id) || selectedEmployee).canManageAttendance ? "Granted" : "Not granted"],
                         ].map(([label, value]) => (
                             <div key={label} className="rounded-xl border border-[#E2E8F0] bg-slate-50 p-4">
@@ -387,6 +409,7 @@ export default function Employees() {
                                 <dd className="mt-1 break-words text-sm font-medium text-[#0F172A]">{value || "?"}</dd>
                             </div>
                         ))}
+                        {selectedEmployee.role === "department_manager" && user.role === "manager" ? <div className="sm:col-span-2 rounded-xl border border-blue-200 bg-blue-50 p-4"><h3 className="font-semibold text-blue-950">Team permissions</h3><p className="mb-3 text-xs text-blue-800">Each permission applies only to this Department Manager&apos;s direct reports.</p><div className="grid gap-3 sm:grid-cols-3">{([["canManageTeamAttendance","Manage team attendance"],["canReviewTeamExpenses","Review team expenses"],["canAddTeamEmployees","Add employees to team"]] as const).map(([key,label])=><label key={key} className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={updatingPermissionUserId===selectedEmployee.id} checked={selectedEmployee[key]} onChange={event=>void handleTeamPermissionChange(selectedEmployee,key,event.target.checked)} className="mt-1"/><span>{label}</span></label>)}</div></div> : null}
                     </dl>
                 )}
                 {modalMode === "edit" && form && (
@@ -417,6 +440,8 @@ export default function Employees() {
                                     {departmentOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                                 </select>
                             </label>
+                            <label className="text-sm font-medium text-[#334155]">Role<select value={form.role || selectedEmployee?.role || "employee"} onChange={event => setForm({ ...form, role: event.target.value as "employee" | "department_manager", reports_to_user_id: null })} className="mt-1 block w-full rounded-lg border border-[#CBD5E1] px-3 py-2"><option value="employee">Employee</option><option value="department_manager">Department Manager</option></select></label>
+                            <label className="text-sm font-medium text-[#334155]">Reports to<select value={form.reports_to_user_id ?? ""} onChange={event => setForm({ ...form, reports_to_user_id: event.target.value ? Number(event.target.value) : null })} className="mt-1 block w-full rounded-lg border border-[#CBD5E1] px-3 py-2"><option value="">Unassigned</option>{reportingOptions.filter(x => x.role === ((form.role || selectedEmployee?.role || "employee") === "employee" ? "department_manager" : "manager") && x.id !== selectedEmployee?.id).map(x => <option key={x.id} value={x.id}>{x.full_name}</option>)}</select></label>
                             <label className="text-sm font-medium text-[#334155]">
                                 Status
                                 <select value={form.isActive ? "active" : "inactive"}

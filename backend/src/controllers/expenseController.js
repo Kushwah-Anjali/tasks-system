@@ -1,0 +1,22 @@
+const service = require("../services/expenseService");
+const fail = (res, error) => {
+  if (error.statusCode) return res.status(error.statusCode).json({ message: error.message, code: error.code });
+  if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "An expense entry already exists for this date." });
+  console.error("Expense request failed:", error.code || "UNKNOWN");
+  return res.status(500).json({ message: "Unable to complete the expense request." });
+};
+const queryValue = (query, key, fallback = "") => typeof query[key] === "string" ? query[key] : fallback;
+const submit = async (req, res) => { try { if (Object.hasOwn(req.body || {}, "receiptToken")) return res.status(410).json({ message: "New expense attachments are paused. Submit the expense without a file." }); return res.status(201).json(await service.submitExpense(req.user.id, req.user.role, req.body || {})); } catch (error) { return fail(res, error); } };
+const mine = async (req, res) => { try { return res.json({ expenses: await service.rowsForUser(req.user.id) }); } catch (error) { return fail(res, error); } };
+const queue = async (req, res) => { try { return res.json({ expenses: await service.reviewQueue(req.user) }); } catch (error) { return fail(res, error); } };
+const teamClaims = async (req,res) => {try{return res.json({expenses:await service.teamExpenses(req.user)})}catch(error){return fail(res,error)}};
+const teamMembers = async (req,res) => {try{return res.json({members:await service.getExpenseTeamMembers(req.user)})}catch(error){return fail(res,error)}};
+const monthlyHistory = async (req,res) => {try{return res.json(await service.monthlyExpenseHistory(req.user,{scope:queryValue(req.query,"scope"),month:queryValue(req.query,"month"),personId:queryValue(req.query,"personId"),search:queryValue(req.query,"search"),status:queryValue(req.query,"status"),expenseDate:queryValue(req.query,"expenseDate")}))}catch(error){return fail(res,error)}};
+const reviewerPermissionAlerts = async (req,res) => {try{return res.json({expenses:await service.reviewerPermissionAlerts(req.user)})}catch(error){return fail(res,error)}};
+const detail = async (req, res) => { try { const id=Number(req.params.id); if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({message:"Invalid expense id."}); return res.json({expense:await service.getExpense(id,req.user)}); } catch(error){return fail(res,error)} };
+const resubmit = async (req, res) => { try { if (Object.hasOwn(req.body || {}, "receiptToken")) return res.status(410).json({ message: "New expense attachments are paused. Resubmit without a file." }); const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({message:"Invalid expense id."});return res.json(await service.resubmitExpense(id,req.user,req.body||{})); } catch(error){return fail(res,error)} };
+const review = async (req, res) => { try { const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({message:"Invalid expense id."});return res.json(await service.reviewExpense(id,req.user,req.body?.action,req.body?.reason)); } catch(error){return fail(res,error)} };
+const remove = async (req, res) => { try { const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({message:"Invalid expense id."});return res.json(await service.deleteExpense(id,req.user)); } catch(error){return fail(res,error)} };
+const upload = async (_req, res) => res.status(410).json({ message: "New expense attachments are paused. Submit expenses without a file." });
+const receipt = async (req,res) => { try { const id=Number(req.params.receiptId);if(!Number.isSafeInteger(id)||id<=0)return res.status(400).json({message:"Invalid receipt id."});const file=await service.downloadReceipt(id,req.user);res.setHeader("Content-Type",file.mime_type);res.setHeader("Content-Length",file.byte_length);res.setHeader("Content-Disposition",`attachment; filename*=UTF-8''${encodeURIComponent(file.original_name)}`);res.setHeader("X-Content-Type-Options","nosniff");return res.send(file.contents); }catch(error){return fail(res,error)} };
+module.exports={submit,mine,queue,teamClaims,teamMembers,monthlyHistory,reviewerPermissionAlerts,detail,resubmit,review,remove,upload,receipt};

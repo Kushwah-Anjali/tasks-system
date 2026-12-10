@@ -133,7 +133,7 @@ const ensureManager = (user) => {
 };
 
 const ensureEmployee = (user) => {
-  if (user?.role !== "employee") throw new LeadError("Employee access required.", 403, "FORBIDDEN");
+  if (!(["employee", "department_manager"].includes(user?.role))) throw new LeadError("Employee access required.", 403, "FORBIDDEN");
 };
 
 const ensureActiveAssignment = (lead, assignment, userId, expectedAssignmentId, assignmentType) => {

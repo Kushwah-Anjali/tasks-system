@@ -17,7 +17,7 @@ function fixture({ assigned = false, failSchedule = false, duplicate = false, le
     if (sql.includes("FROM lead_mobile_mutex")) return [mutexPresent ? [{ id: 1 }] : []];
     if (sql.includes("FROM leads WHERE created_by_user_id")) return [duplicate ? [{ id: 25 }] : []];
     if (sql.includes("SELECT id, name FROM departments")) return [[{ id: 3, name: "Sales" }]];
-    if (sql.includes("WHERE u.id = ? AND u.role = 'employee'")) return [[{ id: 2, full_name: "Sales", department_id: 3 }]];
+    if (sql.includes("WHERE u.id = ? AND u.role IN ('employee', 'department_manager')")) return [[{ id: 2, full_name: "Sales", department_id: 3 }]];
     if (sql.includes("SELECT u.id FROM users u WHERE u.id = ?")) return [sourceMember ? [{ id: sourceMember.id }] : []];
     if (sql.includes("SELECT l.*")) return [[row]];
     if (sql.startsWith("SELECT role FROM users")) return [[{ role: "employee" }]];
@@ -146,7 +146,7 @@ test("status and legacy action labels change presentation without changing contr
   assert.equal(leadStatusLabel("Follow-up"), "In Sales");
   assert.equal(contactActionLabel("follow-up"), "Customer contact");
   assert.equal(leadStatusLabel("Follow-up with customer"), "Follow-up with customer");
-  assert.deepEqual(policy.LEAD_VIEWS.map(leadStatusLabel), ["All", "Pending", "In Sales", "On Hold", "Final", "Working", "Completed", "Cancelled"]);
+  assert.deepEqual(policy.LEAD_VIEWS.map(leadStatusLabel), ["All", "Unassigned", "In Sales", "On Hold", "Final", "Working", "Completed", "Cancelled"]);
   assert.equal(policy.LEAD_STATUSES.includes("Follow-up"), true);
 });
 

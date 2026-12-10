@@ -122,7 +122,7 @@ export default function TaskFilters({
                     <option value="">All team members</option>
                     {assignees.map((employee) => (
                         <option key={employee.id} value={employee.id}>
-                            {employee.full_name} — {employee.role === "manager" ? "Manager" : "Employee"}
+                            {employee.full_name} — {employee.role === "manager" ? "Manager" : employee.role === "department_manager" ? "Department Manager" : "Employee"}
                         </option>
                     ))}
                 </select>

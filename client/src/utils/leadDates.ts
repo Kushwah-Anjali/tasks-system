@@ -33,13 +33,17 @@ export function formatLeadDate(value: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: LEAD_TIME_ZONE }).format(new Date(Date.UTC(year, month - 1, day, 12)));
 }
 
+export function hasAmbiguousLeadTimestampZone(value: string | null | undefined): boolean {
+  return Boolean(value && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value));
+}
+
 export function formatLeadTimestamp(value: string): string {
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)) {
+  if (hasAmbiguousLeadTimestampZone(value)) {
     const [date, time = ""] = value.replace("T", " ").split(" ");
     const match = /^(\d{2}):(\d{2})(?::\d{2})?/.exec(time);
-    if (!match) return `${formatLeadDate(date)} ${time} (timezone unknown)`;
+    if (!match) return `${formatLeadDate(date)} ${time}`;
     const hour = Number(match[1]);
-    return `${formatLeadDate(date)} ${hour % 12 || 12}:${match[2]} ${hour < 12 ? "AM" : "PM"} (timezone unknown)`;
+    return `${formatLeadDate(date)} ${hour % 12 || 12}:${match[2]} ${hour < 12 ? "AM" : "PM"}`;
   }
   const parsed = new Date(value);
   if (!Number.isFinite(parsed.getTime())) return "Not recorded";

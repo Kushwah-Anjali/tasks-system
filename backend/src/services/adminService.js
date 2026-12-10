@@ -70,6 +70,7 @@ const setAccountActive = async (userId, isActive) => {
 
   try {
     await connection.beginTransaction();
+    await connection.query("SELECT id FROM users ORDER BY id FOR UPDATE");
     const [accounts] = await connection.query(
       `SELECT id, role
        FROM users
@@ -82,6 +83,11 @@ const setAccountActive = async (userId, isActive) => {
     if (accounts.length === 0) {
       await connection.rollback();
       return null;
+    }
+
+    if (!isActive) {
+      const [reports] = await connection.query("SELECT user_id FROM user_reporting_relationships WHERE reports_to_user_id = ? LIMIT 1", [userId]);
+      if (reports.length) throw Object.assign(new Error("Reassign direct reports before deactivating this reporting manager."), { code: "HAS_REPORTS" });
     }
 
     await connection.query(

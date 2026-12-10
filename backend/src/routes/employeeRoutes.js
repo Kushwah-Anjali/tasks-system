@@ -3,6 +3,7 @@ const express = require("express");
 const employeeController = require("../controllers/employeeController");
 const authMiddleware = require("../middleware/authMiddleware");
 const managerMiddleware = require("../middleware/managerMiddleware");
+const roleMiddleware = require("../middleware/roleMiddleware");
 const exportController = require("../controllers/exportController");
 
 const router = express.Router();
@@ -10,7 +11,7 @@ const router = express.Router();
 router.post(
   "/",
   authMiddleware,
-  managerMiddleware,
+  roleMiddleware("manager", "department_manager"),
   employeeController.createEmployee
 );
 
@@ -20,6 +21,7 @@ router.get(
   managerMiddleware,
   employeeController.getAllEmployees
 );
+router.get("/reporting-options", authMiddleware, managerMiddleware, employeeController.getReportingOptions);
 router.get("/export", authMiddleware, managerMiddleware, exportController.exportEmployees);
 
 router.patch(
@@ -28,6 +30,7 @@ router.patch(
   managerMiddleware,
   employeeController.updateAttendancePermission
 );
+router.patch("/:userId/team-permissions", authMiddleware, managerMiddleware, employeeController.updateTeamPermissions);
 
 router.patch(
   "/:userId",

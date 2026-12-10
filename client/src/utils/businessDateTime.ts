@@ -28,11 +28,15 @@ export function formatWallTime(value: string | null | undefined): string {
   return `${String(hour % 12 || 12).padStart(2, "0")}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
 }
 
+export function hasAmbiguousBusinessTimestampZone(value: string | null | undefined): boolean {
+  return Boolean(value && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(value) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value));
+}
+
 export function formatBusinessTimestamp(value: string | null | undefined): string {
   if (!value) return "—";
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(value) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
+  if (hasAmbiguousBusinessTimestampZone(value)) {
     const [date, time = ""] = value.replace("T", " ").split(" ");
-    return `${formatBusinessDate(date)} ${formatWallTime(time)} (timezone unknown)`;
+    return `${formatBusinessDate(date)} ${formatWallTime(time)}`;
   }
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return value;

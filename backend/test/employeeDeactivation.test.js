@@ -43,10 +43,12 @@ const connection = {
     };
   },
   async query(sql, params) {
+    if (sql.includes("SELECT id FROM users ORDER BY id FOR UPDATE")) return [[], []];
     if (sql.includes("SELECT users.id") && sql.includes("INNER JOIN employees")) {
       const row = users.get(params[0]);
       return [row?.role === "employee" && employees.has(row.id) ? [{ id: row.id }] : [], []];
     }
+    if (sql.includes("FROM user_reporting_relationships WHERE reports_to_user_id")) return [[], []];
     if (sql.startsWith("UPDATE users")) {
       users.get(params[0]).is_active = 0;
       return [{ affectedRows: 1 }, []];

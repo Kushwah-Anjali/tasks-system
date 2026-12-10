@@ -5,10 +5,11 @@ import RegisterForm, {
   type RegisterFormValues,
 } from "../components/auth/RegisterForm";
 import DashboardLayout from "../components/layout/DashboardLayout";
-import { createEmployee } from "../services/employeeService";
+import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayout";
+import { createEmployee, getReportingOptions, type ReportingOption } from "../services/employeeService";
 import { getDepartments } from "../services/departmentService";
 import type { Department } from "../types/department";
-import { getCurrentUser } from "../utils/authStorage";
+import { getCurrentUser,getInitials } from "../utils/authStorage";
 
 const getApiErrorMessage = (error: unknown): string => {
   if (typeof error === "object" && error !== null && "response" in error) {
@@ -27,6 +28,7 @@ export default function AddEmployee() {
   const [isLoadingDepartments, setIsLoadingDepartments] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
+  const [reportingOptions, setReportingOptions] = useState<ReportingOption[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -39,7 +41,10 @@ export default function AddEmployee() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => { if(user?.role==="manager") getReportingOptions().then(setReportingOptions).catch(() => setErrorMessage("Unable to load reporting managers.")); }, [user?.role]);
+
   const handleSubmit = async (values: RegisterFormValues) => {
+    if (!user) return;
     if (isSubmitting) return;
     setErrorMessage(undefined);
     setIsSubmitting(true);
@@ -54,6 +59,8 @@ export default function AddEmployee() {
         department_id: values.departmentId,
         designation: values.designation.trim(),
         joining_date: values.joiningDate,
+        role: user.role === "manager" ? values.role : "employee",
+        reports_to_user_id: user.role === "manager" ? (values.reportsToUserId ? Number(values.reportsToUserId) : null) : user.id,
       });
       // The shared result dialog navigates after confirmation.
     } catch (error) {
@@ -65,8 +72,7 @@ export default function AddEmployee() {
 
   if (!user) return null;
 
-  return (
-    <DashboardLayout user={user}>
+  const content = (
       <div className="mx-auto max-w-4xl">
         <div className="mb-6">
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Add Employee</h1>
@@ -88,9 +94,11 @@ export default function AddEmployee() {
             onCancel={() => navigate("/employees")}
             isSubmitting={isSubmitting}
             errorMessage={errorMessage}
+            showHierarchyControls={user.role === "manager"}
+            reportingOptions={reportingOptions}
           />
         </motion.section>
       </div>
-    </DashboardLayout>
   );
+  return user.role === "manager" ? <DashboardLayout user={user}>{content}</DashboardLayout> : <EmployeeDashboardLayout employeeId={user.id} employeeName={user.full_name} employeeInitials={getInitials(user.full_name)}>{content}</EmployeeDashboardLayout>;
 }

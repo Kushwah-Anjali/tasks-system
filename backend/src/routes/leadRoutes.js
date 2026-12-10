@@ -8,13 +8,13 @@ const exportController = require("../controllers/exportController");
 
 const router = express.Router();
 const manager = roleMiddleware("manager");
-const employee = roleMiddleware("employee");
+const employee = roleMiddleware("employee", "department_manager");
 
 router.use(authMiddleware);
 router.get("/mine", employee, controller.mine);
 router.get("/mine/history", employee, controller.mineHistory);
 router.get("/mine/export", employee, exportController.exportEmployeeLeads);
-router.get("/schedules", roleMiddleware("manager", "employee"), salesScheduleAccessMiddleware, controller.scheduleList);
+router.get("/schedules", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, controller.scheduleList);
 router.get("/:id/history/:assignmentId", employee, controller.mineHistoryDetail);
 router.get("/assignees", manager, controller.assignees);
 router.get("/source-members", manager, controller.sourceMembers);
@@ -23,9 +23,9 @@ router.get("/execution-assignees", manager, controller.executionAssignees);
 router.get("/", manager, controller.list);
 router.get("/export", manager, exportController.exportLeads);
 router.get("/:id/assignments/export", manager, exportController.exportLeadAssignments);
-router.get("/:id", roleMiddleware("manager", "employee"), controller.details);
-router.get("/:id/schedules", roleMiddleware("manager", "employee"), salesScheduleAccessMiddleware, controller.leadSchedules);
-router.get("/:id/history", roleMiddleware("manager", "employee"), controller.details);
+router.get("/:id", roleMiddleware("manager", "employee", "department_manager"), controller.details);
+router.get("/:id/schedules", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, controller.leadSchedules);
+router.get("/:id/history", roleMiddleware("manager", "employee", "department_manager"), controller.details);
 
 router.post("/", manager, csrfOriginMiddleware, controller.create);
 router.patch("/:id/business-details", manager, csrfOriginMiddleware, controller.businessDetails);
@@ -39,8 +39,8 @@ router.post("/:id/status", manager, csrfOriginMiddleware, controller.managerStat
 router.post("/:id/return-to-sales", manager, csrfOriginMiddleware, controller.returnFinalToSales);
 router.post("/:id/complete", manager, csrfOriginMiddleware, controller.complete);
 router.delete("/:id", manager, csrfOriginMiddleware, controller.remove);
-router.post("/:id/schedules", roleMiddleware("manager", "employee"), salesScheduleAccessMiddleware, csrfOriginMiddleware, controller.scheduleCreate);
-router.patch("/:id/schedules/:scheduleId", roleMiddleware("manager", "employee"), salesScheduleAccessMiddleware, csrfOriginMiddleware, controller.scheduleChange);
+router.post("/:id/schedules", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, csrfOriginMiddleware, controller.scheduleCreate);
+router.patch("/:id/schedules/:scheduleId", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, csrfOriginMiddleware, controller.scheduleChange);
 router.patch("/:id/schedules/:scheduleId/method", employee, salesScheduleAccessMiddleware, csrfOriginMiddleware, controller.scheduleMethod);
 router.post("/:id/schedules/:scheduleId/outcome", employee, salesScheduleAccessMiddleware, csrfOriginMiddleware, controller.scheduleComplete);
 router.post("/:id/schedules/:scheduleId/cancel", manager, csrfOriginMiddleware, controller.scheduleCancel);

@@ -8,9 +8,11 @@ const attendanceManagerMiddleware = require(
 const attendanceViewerMiddleware = require(
   "../middleware/attendanceViewerMiddleware"
 );
+const attendanceRecordAccessMiddleware=require("../middleware/attendanceRecordAccessMiddleware");
 const attendanceUserMiddleware = require("../middleware/roleMiddleware")(
   "manager",
-  "employee"
+  "employee",
+  "department_manager"
 );
 const exportController = require("../controllers/exportController");
 
@@ -36,21 +38,22 @@ router.get(
   attendanceController.getDailyAttendance
 );
 router.get("/export", authMiddleware, attendanceUserMiddleware, attendanceViewerMiddleware, exportController.exportAttendance);
-router.get("/employee/:employeeId/export", authMiddleware, attendanceUserMiddleware, attendanceViewerMiddleware, exportController.exportEmployeeAttendance);
+router.get("/employee/:employeeId/export", authMiddleware, attendanceUserMiddleware, attendanceRecordAccessMiddleware, exportController.exportEmployeeAttendance);
 router.get(
   "/employee/:employeeId/summary",
   authMiddleware,
   attendanceUserMiddleware,
-  attendanceViewerMiddleware,
+  attendanceRecordAccessMiddleware,
   attendanceController.getEmployeeAttendanceSummary
 );
 
 // Get one employee's attendance history
+router.get("/me",authMiddleware,attendanceUserMiddleware,attendanceController.getMyAttendanceIdentity);
 router.get(
   "/employee/:employeeId",
   authMiddleware,
   attendanceUserMiddleware,
-  attendanceViewerMiddleware,
+  attendanceRecordAccessMiddleware,
   attendanceController.getEmployeeAttendance
 );
 

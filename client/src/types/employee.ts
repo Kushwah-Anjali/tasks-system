@@ -19,6 +19,12 @@ export interface Employee {
     joiningDate: string | null;
     status: EmployeeStatus;
     canManageAttendance: boolean;
+    canManageTeamAttendance: boolean;
+    canReviewTeamExpenses: boolean;
+    canAddTeamEmployees: boolean;
+    role: "employee" | "department_manager";
+    reportsToUserId: number | null;
+    reportsToName: string | null;
 }
 
 export interface EmployeeApiResponse {
@@ -34,8 +40,14 @@ export interface EmployeeApiResponse {
     account_status: string;
     is_active: number;
     can_manage_attendance: number | boolean;
+    can_manage_team_attendance: number | boolean;
+    can_review_team_expenses: number | boolean;
+    can_add_team_employees: number | boolean;
     department_id: number | null;
     department: string | null;
+    role: "employee" | "department_manager";
+    reports_to_user_id: number | null;
+    reports_to_name: string | null;
 }
 
 export interface UpdateEmployeeInput {
@@ -48,4 +60,6 @@ export interface UpdateEmployeeInput {
     joiningDate: string | null;
     dateOfBirth: string | null;
     isActive: boolean;
+    role?: "employee" | "department_manager";
+    reports_to_user_id?: number | null;
 }

@@ -1107,7 +1107,7 @@ export default function CreateTaskModal({
                                         employee.id
                                     }
                                 >
-                                    {employee.full_name} — {employee.role === "manager" ? "Manager" : "Employee"}
+                                    {employee.full_name} — {employee.role === "manager" ? "Manager" : employee.role === "department_manager" ? "Department Manager" : "Employee"}
                                 </option>
                             )
                         )}

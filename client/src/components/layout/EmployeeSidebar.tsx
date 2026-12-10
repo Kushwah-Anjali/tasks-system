@@ -18,6 +18,7 @@ export interface EmployeeNavItem {
   path?: string;
   requiresAttendanceManagement?: boolean;
   requiresSalesDepartment?: boolean;
+  requiresTeamView?: boolean;
 }
 
 const navItems: EmployeeNavItem[] = [
@@ -34,6 +35,9 @@ const navItems: EmployeeNavItem[] = [
   },
   { label: "Tasks", icon: <ClipboardList className="h-[18px] w-[18px]" />, path: "/employee-tasks" },
   { label: "My Leads", icon: <BriefcaseBusiness className="h-[18px] w-[18px]" />, path: "/employee-leads" },
+  { label: "My Attendance", icon: <CalendarCheck2 className="h-[18px] w-[18px]" />, path: "/my-attendance" },
+  { label: "My Expenses", icon: <BriefcaseBusiness className="h-[18px] w-[18px]" />, path: "/my-expenses" },
+  { label: "My Team", icon: <BriefcaseBusiness className="h-[18px] w-[18px]" />, path: "/my-team", requiresTeamView: true },
   { label: "Settings", icon: <Settings className="h-[18px] w-[18px]" />, path: "/settings" },
 ];
 
@@ -49,9 +53,9 @@ export default function EmployeeSidebar({ isOpen, onClose }: EmployeeSidebarProp
   const visibleNavItems = navItems.filter(
     (item) =>
       !item.requiresAttendanceManagement ||
-      user?.can_manage_attendance === true
+      user?.can_manage_attendance === true || (user?.role === "department_manager" && user.can_manage_team_attendance === true)
   );
-  const authorizedNavItems = visibleNavItems.filter((item) => !item.requiresSalesDepartment || (user?.role === "employee" && user.department?.trim().toLowerCase() === "sales"));
+  const authorizedNavItems = visibleNavItems.filter((item) => (!item.requiresSalesDepartment || ((user?.role === "employee" || user?.role === "department_manager") && user.department?.trim().toLowerCase() === "sales")) && (!item.requiresTeamView || user?.role === "department_manager"));
 
   return (
     <aside ref={drawerRef} id="app-sidebar"

@@ -7,7 +7,8 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "test": "node --test",
-    "check:deployment": "node scripts/checkDeployment.js"
+    "check:deployment": "node scripts/checkDeployment.js",
+    "build": "node scripts/checkDeployment.js"
   },
   "keywords": [],
   "author": "",

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useLogout } from "../../hooks/useLogout";
 import { useNotificationCenter } from "../../hooks/useNotificationCenter";
 import NotificationPanel from "./NotificationPanel";
@@ -98,10 +98,6 @@ const {
       >
         <Menu className="h-5 w-5" />
       </button>
-      <nav aria-label="Quick links" className="flex flex-wrap gap-1 text-sm font-semibold text-slate-600">
-        <Link to="/tasks" className="inline-flex min-h-11 items-center rounded-lg px-3 hover:bg-blue-50 hover:text-blue-800">Tasks</Link>
-        <Link to="/leads" className="inline-flex min-h-11 items-center rounded-lg px-3 hover:bg-blue-50 hover:text-blue-800">Leads</Link>
-      </nav>
       <div className="ml-auto flex items-center gap-2 sm:gap-3">
         
         <NotificationPanel

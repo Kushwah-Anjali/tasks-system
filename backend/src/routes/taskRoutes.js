@@ -70,7 +70,7 @@ router.get(
     taskController.getCreatedByMe
 );
 
-router.get("/my/export", authMiddleware, roleMiddleware("employee"), exportController.exportEmployeeTasks);
+router.get("/my/export", authMiddleware, roleMiddleware("employee", "department_manager"), exportController.exportEmployeeTasks);
 
 
 // =====================================

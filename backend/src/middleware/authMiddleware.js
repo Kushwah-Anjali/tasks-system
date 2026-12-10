@@ -26,6 +26,9 @@ const authMiddleware = async (req, res, next) => {
                 users.status,
                 users.is_active,
                 users.can_manage_attendance
+                ,users.can_manage_team_attendance
+                ,users.can_review_team_expenses
+                ,users.can_add_team_employees
              FROM sessions
              INNER JOIN users
                 ON users.id = sessions.user_id
@@ -59,6 +62,9 @@ const authMiddleware = async (req, res, next) => {
             role: session.role,
             can_manage_attendance:
                 Number(session.can_manage_attendance) === 1,
+            can_manage_team_attendance: Number(session.can_manage_team_attendance) === 1,
+            can_review_team_expenses: Number(session.can_review_team_expenses) === 1,
+            can_add_team_employees: Number(session.can_add_team_employees) === 1,
         };
 
         return next();

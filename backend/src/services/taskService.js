@@ -1,6 +1,7 @@
 const db =
     require("../config/db");
-const { businessDateISO } = require("../utils/businessDateTime");
+const { businessDateISO, mysqlUtcDateTimeToISO } = require("../utils/businessDateTime");
+const TASK_DATETIME_FIELDS = ["created_at", "updated_at", "responded_at", "completed_at"];
 
 
 // =====================================
@@ -42,9 +43,10 @@ const recordTaskEvent = async (
             recipient_user_id,
             previous_assignee_user_id,
             source_handoff_id,
-            message
+            message,
+            created_at_utc
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
         `,
         [
             taskId,
@@ -58,12 +60,26 @@ const recordTaskEvent = async (
     );
 };
 
+const serializeTaskDateTimes = (record, fields = TASK_DATETIME_FIELDS) => {
+    if (!record) return record;
+    const result = { ...record };
+    for (const field of fields) {
+        const utcField = `${field}_utc`;
+        if (Object.prototype.hasOwnProperty.call(result, utcField)) {
+            if (result[utcField] !== null) result[field] = mysqlUtcDateTimeToISO(result[utcField]);
+            delete result[utcField];
+        }
+    }
+    return result;
+};
+
 // Keep the existing database column internal to task operations.
 const toTaskResponse = (task) => {
     const { description, ...taskResponse } = task;
+    const serialized = serializeTaskDateTimes(taskResponse);
     const rawPriority = typeof task.priority === "string" ? task.priority.trim().toLowerCase() : "";
     const priority = ["high", "medium", "low"].includes(rawPriority) ? rawPriority : "medium";
-    return { ...taskResponse, priority };
+    return { ...serialized, priority };
 };
 
 
@@ -110,7 +126,7 @@ const validateAssignee = async (
             FROM users
 
             WHERE users.id = ?
-              AND users.role IN ('employee', 'manager')
+              AND users.role IN ('employee', 'department_manager', 'manager')
               AND users.is_active = 1
               AND users.status = 'approved'
 
@@ -214,7 +230,9 @@ const getTaskDetails = async (taskId, currentUser = null) => {
             handoffs.status,
             handoffs.rejection_reason,
             handoffs.created_at,
-            handoffs.responded_at
+            handoffs.created_at_utc,
+            handoffs.responded_at,
+            handoffs.responded_at_utc
         FROM task_handoffs AS handoffs
         LEFT JOIN users AS from_user
             ON from_user.id = handoffs.from_user_id
@@ -240,7 +258,8 @@ const getTaskDetails = async (taskId, currentUser = null) => {
             previous_assignee.full_name AS previous_assignee_name,
             events.source_handoff_id,
             events.message,
-            events.created_at
+            events.created_at,
+            events.created_at_utc
         FROM task_events AS events
         LEFT JOIN users AS actor
             ON actor.id = events.actor_user_id
@@ -261,6 +280,7 @@ const getTaskDetails = async (taskId, currentUser = null) => {
             rounds.submitted_by, submitter.full_name AS submitted_by_name,
             rounds.submitted_at, rounds.decision, rounds.reviewed_by,
             reviewer.full_name AS reviewed_by_name, rounds.reviewed_at,
+            rounds.submitted_at_utc, rounds.reviewed_at_utc,
             rounds.review_instructions
         FROM task_submission_rounds AS rounds
         LEFT JOIN users AS submitter ON submitter.id = rounds.submitted_by
@@ -270,6 +290,10 @@ const getTaskDetails = async (taskId, currentUser = null) => {
         `,
         [taskId]
     );
+
+    for (const handoff of handoffs) Object.assign(handoff, serializeTaskDateTimes(handoff, ["created_at", "responded_at"]));
+    for (const event of taskEvents) Object.assign(event, serializeTaskDateTimes(event, ["created_at"]));
+    for (const round of submissionRounds) Object.assign(round, serializeTaskDateTimes(round, ["submitted_at", "reviewed_at"]));
 
     const timeline = taskEvents.map((event) => ({
         id: `event-${event.id}`,
@@ -486,7 +510,9 @@ const createTask = async (
                     assignment_status,
                     rejection_reason,
                     responded_at,
-                    pending_assignee_id
+                    pending_assignee_id,
+                    created_at_utc,
+                    updated_at_utc
                 )
 
                 VALUES (
@@ -497,7 +523,9 @@ const createTask = async (
                     'pending',
                     NULL,
                     NULL,
-                    NULL
+                    NULL,
+                    UTC_TIMESTAMP(3),
+                    UTC_TIMESTAMP(3)
                 )
                 `,
                 [
@@ -698,7 +726,7 @@ const getTaskAssignees =
                 FROM users
 
                 WHERE
-                    users.role IN ('employee', 'manager')
+                    users.role IN ('employee', 'department_manager', 'manager')
                     AND users.is_active = 1
                     AND users.status = 'approved'
 
@@ -713,7 +741,7 @@ const getTaskAssignees =
 
 const getTaskAssigneeName = async (userId) => {
     if (!Number.isSafeInteger(Number(userId)) || Number(userId) <= 0) return null;
-    const [rows] = await db.promise().query("SELECT full_name FROM users WHERE id = ? AND role IN ('manager', 'employee') LIMIT 1", [Number(userId)]);
+    const [rows] = await db.promise().query("SELECT full_name FROM users WHERE id = ? AND role IN ('manager', 'employee', 'department_manager') LIMIT 1", [Number(userId)]);
     return rows[0]?.full_name || null;
 };
 
@@ -795,7 +823,8 @@ const acceptTask = async (
 
                 SET
                     status = 'accepted',
-                    responded_at = NOW()
+                    responded_at = NOW(),
+                    responded_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -815,9 +844,11 @@ const acceptTask = async (
 
                     rejection_reason = NULL,
                     responded_at = NOW(),
+                    responded_at_utc = UTC_TIMESTAMP(3),
 
                     assigned_date =
-                        ?
+                        ?,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -885,7 +916,9 @@ const acceptTask = async (
                 status = CASE WHEN status = 'assigned' THEN 'in_progress' ELSE status END,
 
                 rejection_reason = NULL,
-                responded_at = NOW()
+                responded_at = NOW(),
+                responded_at_utc = UTC_TIMESTAMP(3),
+                updated_at_utc = UTC_TIMESTAMP(3)
 
             WHERE id = ?
             `,
@@ -1013,7 +1046,8 @@ const rejectTask = async (
                 SET
                     status = 'rejected',
                     rejection_reason = ?,
-                    responded_at = NOW()
+                    responded_at = NOW(),
+                    responded_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -1029,8 +1063,8 @@ const rejectTask = async (
                 `
                 UPDATE tasks
 
-                SET pending_assignee_id =
-                    NULL
+                SET pending_assignee_id = NULL,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -1113,7 +1147,9 @@ const rejectTask = async (
                     'rejected',
 
                 rejection_reason = ?,
-                responded_at = NOW()
+                responded_at = NOW(),
+                responded_at_utc = UTC_TIMESTAMP(3),
+                updated_at_utc = UTC_TIMESTAMP(3)
 
             WHERE id = ?
             `,
@@ -1280,12 +1316,14 @@ const handoffTask = async (
                 from_user_id,
                 to_user_id,
                 note,
-                status
+                status,
+                created_at_utc
             )
 
             VALUES (
                 ?, ?, ?, ?,
-                'pending'
+                'pending',
+                UTC_TIMESTAMP(3)
             )
             `,
             [
@@ -1300,8 +1338,9 @@ const handoffTask = async (
             `
             UPDATE tasks
 
-            SET
-                pending_assignee_id = ?
+                SET
+                    pending_assignee_id = ?,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
             WHERE id = ?
             `,
@@ -1441,8 +1480,8 @@ const submitTask = async (
 
         await connection.query(
             `INSERT INTO task_submission_rounds
-                (task_id, round_number, summary, submitted_by, submitted_at)
-             VALUES (?, ?, ?, ?, NOW())`,
+                (task_id, round_number, summary, submitted_by, submitted_at, submitted_at_utc)
+             VALUES (?, ?, ?, ?, NOW(), UTC_TIMESTAMP(3))`,
             [taskId, roundNumber, summary, userId]
         );
 
@@ -1453,7 +1492,8 @@ const submitTask = async (
             SET
                 status = 'submitted',
                 progress = 100,
-                review_note = NULL
+                review_note = NULL,
+                updated_at_utc = UTC_TIMESTAMP(3)
 
             WHERE id = ?
             `,
@@ -1597,7 +1637,8 @@ const updateTaskProgress =
 
                 SET
                     progress = ?,
-                    status = ?
+                    status = ?,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -1736,7 +1777,8 @@ const updateTask = async (
                     status = 'rejected',
                     rejection_reason =
                         'Assignment changed before response',
-                    responded_at = NOW()
+                    responded_at = NOW(),
+                    responded_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE task_id = ?
                   AND status = 'pending'
@@ -1768,7 +1810,10 @@ const updateTask = async (
 
                     rejection_reason = NULL,
                     responded_at = NULL,
-                    completed_at = NULL
+                    responded_at_utc = NULL,
+                    completed_at = NULL,
+                    completed_at_utc = NULL,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -1841,7 +1886,8 @@ const updateTask = async (
                 SET
                     title = ?,
                     due_date = ?,
-                    priority = ?
+                    priority = ?,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ?
                 `,
@@ -1982,7 +2028,9 @@ const reviewTask = async (
                     status = 'completed',
                     progress = 100,
                     review_note = ?,
-                    completed_at = NOW()
+                    completed_at = NOW(),
+                    completed_at_utc = UTC_TIMESTAMP(3),
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ? AND status = 'submitted'
                 `,
@@ -2001,7 +2049,9 @@ const reviewTask = async (
                         'changes_required',
 
                     review_note = ?,
-                    completed_at = NULL
+                    completed_at = NULL,
+                    completed_at_utc = NULL,
+                    updated_at_utc = UTC_TIMESTAMP(3)
 
                 WHERE id = ? AND status = 'submitted'
                 `,
@@ -2015,7 +2065,7 @@ const reviewTask = async (
         if (latestRound) {
             const [roundUpdate] = await connection.query(
                 `UPDATE task_submission_rounds
-                 SET decision = ?, reviewed_by = ?, reviewed_at = NOW(), review_instructions = ?
+                 SET decision = ?, reviewed_by = ?, reviewed_at = NOW(), reviewed_at_utc = UTC_TIMESTAMP(3), review_instructions = ?
                  WHERE id = ? AND decision IS NULL`,
                 [status === "completed" ? "approved" : "changes_required", currentUser.id, status === "changes_required" ? reviewNote : null, latestRound.id]
             );
@@ -2255,7 +2305,7 @@ const deleteTask = async (
     taskId,
     currentUser
 ) => {
-    if (!currentUser || !["manager", "employee"].includes(currentUser.role)) {
+    if (!currentUser || !["manager", "employee", "department_manager"].includes(currentUser.role)) {
         throw createServiceError("Task creator or manager access required", 403);
     }
 
@@ -2355,4 +2405,5 @@ module.exports = {
 
     getTaskById,
     deleteTask,
+    serializeTaskDateTimes,
 };

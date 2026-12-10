@@ -53,6 +53,7 @@ if (attendanceDate > today) {
       isLate: Boolean(isLate),
       lateTime,
       markedBy: req.user.id,
+      teamScopeUserId: req.user.role === "department_manager" && !req.user.can_manage_attendance ? req.user.id : null,
     });
 
     res.status(200).json({
@@ -60,7 +61,7 @@ if (attendanceDate > today) {
       attendance,
     });
   } catch (error) {
-    res.status(400).json({
+    res.status(error.statusCode || 400).json({
       message: error.message,
     });
   }
@@ -86,15 +87,13 @@ const getDailyAttendance = async (req, res) => {
     }
 
     const attendance =
-      await attendanceService.getDailyAttendance(
-        attendanceDate
-      );
+      await attendanceService.getDailyAttendance(attendanceDate, null, "employee", "asc", req.user.role === "department_manager" && !req.user.can_manage_attendance ? req.user.id : null);
 
     res.status(200).json({
       attendance,
     });
   } catch (error) {
-    res.status(400).json({
+    res.status(error.statusCode || 400).json({
       message: error.message,
     });
   }
@@ -118,17 +117,23 @@ const getEmployeeAttendance = async (req, res) => {
       await attendanceService.getEmployeeAttendance(
         employeeId,
         year,
-        month
+        month,
+        null,
+        req.user
       );
 
     res.status(200).json({
       attendance,
     });
   } catch (error) {
-    res.status(400).json({
+    res.status(error.statusCode || 400).json({
       message: error.message,
     });
   }
+};
+const getMyAttendanceIdentity = async (req,res) => {
+  try { const employee=await attendanceService.getOwnEmployeeIdentity(req.user.id); if(!employee)return res.status(404).json({message:"Employee record not found."}); return res.json({employee}); }
+  catch(error){return res.status(500).json({message:"Unable to load your attendance profile."})}
 };
 const getEmployeeAttendanceSummary = async (req, res) => {
   try {
@@ -152,14 +157,15 @@ const getEmployeeAttendanceSummary = async (req, res) => {
       await attendanceService.getEmployeeAttendanceSummary(
         employeeId,
         year,
-        month
+        month,
+        req.user
       );
 
     res.status(200).json({
       summary,
     });
   } catch (error) {
-    res.status(400).json({
+    res.status(error.statusCode || 400).json({
       message: error.message,
     });
   }
@@ -169,5 +175,6 @@ module.exports = {
   markAttendance,
   getDailyAttendance,
   getEmployeeAttendance,
+  getMyAttendanceIdentity,
   getEmployeeAttendanceSummary,
 };

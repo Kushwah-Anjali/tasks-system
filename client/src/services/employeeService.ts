@@ -11,6 +11,9 @@ interface GetEmployeesResponse {
     employees: EmployeeApiResponse[];
 }
 
+export interface ReportingOption { id: number; full_name: string; role: "manager" | "department_manager"; }
+export const getReportingOptions = async (): Promise<ReportingOption[]> => (await api.get<{ managers: ReportingOption[] }>("/employees/reporting-options")).data.managers;
+
 export interface CreateEmployeePayload {
     full_name: string;
     email: string;
@@ -21,6 +24,8 @@ export interface CreateEmployeePayload {
     department_id: number;
     designation: string;
     joining_date: string;
+    role: "employee" | "department_manager";
+    reports_to_user_id: number | null;
 }
 
 interface CreateEmployeeResponse {
@@ -62,6 +67,12 @@ const mapEmployee = (
         canManageAttendance:
             employee.can_manage_attendance === true ||
             Number(employee.can_manage_attendance) === 1,
+        canManageTeamAttendance: employee.can_manage_team_attendance === true || Number(employee.can_manage_team_attendance) === 1,
+        canReviewTeamExpenses: employee.can_review_team_expenses === true || Number(employee.can_review_team_expenses) === 1,
+        canAddTeamEmployees: employee.can_add_team_employees === true || Number(employee.can_add_team_employees) === 1,
+        role: employee.role,
+        reportsToUserId: employee.reports_to_user_id,
+        reportsToName: employee.reports_to_name,
     };
 };
 
@@ -89,6 +100,9 @@ export const updateAttendancePermission = async (
 
     return response.data.message;
 };
+
+export const updateTeamPermissions = async (userId:number, permissions:{canManageTeamAttendance:boolean;canReviewTeamExpenses:boolean;canAddTeamEmployees:boolean}) =>
+    (await api.patch(`/employees/${userId}/team-permissions`, permissions)).data;
 
 export const updateEmployee = async (userId: number, data: UpdateEmployeeInput): Promise<Employee> => {
     const response = await api.patch<{ employee: EmployeeApiResponse }>(`/employees/${userId}`, data);

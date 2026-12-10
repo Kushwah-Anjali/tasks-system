@@ -452,6 +452,7 @@ test("lead detail preserves referral and ownership fields and calculates age fro
   assert.equal(result.channelPartner, "Channel Partner");
   assert.equal(result.suryamitra, "Suryamitra Name");
   assert.equal(result.ageDays, 0);
+  assert.equal(harness.service.leadAgeDays({ status: "Pending", lead_date: "2020-01-01", created_at: "2026-04-10 23:59:00" }, new Date("2026-04-10T06:30:00Z")), 0);
 
   Object.assign(harness.lead, {
     creator_name: null, initial_department_name: null, referred_by: null, referrer_phone: null,

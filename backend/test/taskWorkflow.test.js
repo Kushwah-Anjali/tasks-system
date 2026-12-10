@@ -68,7 +68,11 @@ const makeConnection = () => {
             }
             if (query.startsWith("UPDATE task_handoffs")) {
                 const handoff = state.handoffs.find((item) => item.id === params[0]);
-                if (handoff) { handoff.status = "accepted"; handoff.responded_at = "2026-12-05 10:01:00"; }
+                if (handoff) {
+                    handoff.status = "accepted";
+                    handoff.responded_at = "2026-12-05 10:01:00";
+                    if (query.includes("responded_at_utc = UTC_TIMESTAMP(3)")) handoff.responded_at_utc = "2026-12-05 10:01:00";
+                }
                 return [{ affectedRows: handoff ? 1 : 0 }];
             }
             if (query.startsWith("INSERT INTO task_submission_rounds")) {
@@ -79,6 +83,7 @@ const makeConnection = () => {
                     summary: params[2],
                     submitted_by: params[3],
                     submitted_at: "2026-12-05 10:00:00",
+                    submitted_at_utc: query.includes("submitted_at_utc") ? "2026-12-05 10:00:00" : null,
                     decision: null,
                     reviewed_by: null,
                     reviewed_at: null,
@@ -92,11 +97,18 @@ const makeConnection = () => {
                 if (!round || round.decision) return [{ affectedRows: 0 }];
                 [round.decision, round.reviewed_by] = params;
                 round.reviewed_at = "2026-12-05 10:05:00";
+                if (query.includes("reviewed_at_utc = UTC_TIMESTAMP(3)")) round.reviewed_at_utc = "2026-12-05 10:05:00";
                 round.review_instructions = params[2];
                 return [{ affectedRows: 1 }];
             }
+            if (query.startsWith("INSERT INTO task_handoffs")) {
+                state.handoffs.push({ id: state.handoffs.length + 1, task_id: params[0], from_user_id: params[1], to_user_id: params[2], note: params[3], status: "pending" });
+                return [{ insertId: state.handoffs.length, affectedRows: 1 }];
+            }
             if (query.startsWith("UPDATE tasks")) {
-                if (query.includes("assignment_status = 'accepted'")) {
+                if (query.includes("SET pending_assignee_id = ?")) {
+                    state.task.pending_assignee_id = params[0];
+                } else if (query.includes("assignment_status = 'accepted'")) {
                     if (query.includes("assigned_to = ?")) {
                         state.task.assigned_to = params[0];
                         state.task.pending_assignee_id = null;
@@ -104,6 +116,7 @@ const makeConnection = () => {
                     state.task.assignment_status = "accepted";
                     if (state.task.status === "assigned") state.task.status = "in_progress";
                     state.task.responded_at = "2026-12-05 10:01:00";
+                    if (query.includes("responded_at_utc = UTC_TIMESTAMP(3)")) state.task.responded_at_utc = "2026-12-05 10:01:00";
                 } else if (query.includes("SET progress = ?, status = ?")) {
                     state.task.progress = params[0];
                     state.task.status = params[1];
@@ -114,6 +127,7 @@ const makeConnection = () => {
                 } else if (query.includes("SET status = 'completed'")) {
                     state.task.status = "completed";
                     state.task.completed_at = "2026-12-05 10:05:00";
+                    if (query.includes("completed_at_utc = UTC_TIMESTAMP(3)")) state.task.completed_at_utc = "2026-12-05 10:05:00";
                     state.task.review_note = params[0];
                 } else if (query.includes("SET status = 'changes_required'")) {
                     state.task.status = "changes_required";
@@ -130,8 +144,11 @@ const makeConnection = () => {
                 const id = params[0];
                 return [[{ full_name: id === 20 ? "Employee" : "Manager" }]];
             }
+            if (query.startsWith("SELECT users.id, users.full_name, users.role")) {
+                return [[{ id: params[0], full_name: params[0] === 30 ? "Department Manager" : "Employee", role: params[0] === 30 ? "department_manager" : "employee" }]];
+            }
             if (query.startsWith("SELECT role FROM users")) {
-                return [[{ role: params[0] === 20 ? "employee" : "manager" }]];
+                return [[{ role: params[0] === 20 ? "employee" : params[0] === 30 ? "department_manager" : "manager" }]];
             }
             if (query.startsWith("INSERT INTO notifications")) {
                 state.notifications.push(params);
@@ -173,7 +190,7 @@ test("acceptance starts work immediately and a repeated acceptance cannot notify
     const accepted = await taskService.acceptTask(71, 20);
     assert.equal(accepted.assignment_status, "accepted");
     assert.equal(accepted.status, "in_progress");
-    assert.equal(accepted.responded_at, "2026-12-05 10:01:00");
+    assert.equal(accepted.responded_at, "2026-12-05T10:01:00.000Z");
     assert.equal(state.notifications.length, 1);
     const creatorNotification = state.notifications[0];
     assert.equal(creatorNotification[0], 10);
@@ -200,6 +217,8 @@ test("submission saves a round and prevents duplicate or unauthorized submission
     assert.equal(state.rounds.length, 1);
     assert.equal(state.rounds[0].summary, "Report is complete.");
     assert.equal(state.rounds[0].submitted_by, 20);
+    assert.ok(state.rounds[0].submitted_at_utc);
+    assert.ok(state.events.some((event) => event.query.includes("created_at_utc") && event.query.includes("UTC_TIMESTAMP(3)")));
     assert.equal(state.notifications.length, 1);
     await assert.rejects(taskService.submitTask(71, 20, "duplicate"), /not in a state/);
     await assert.rejects(taskService.submitTask(71, 99, "unauthorized"), /cannot submit/);
@@ -233,6 +252,7 @@ test("one pending submission receives one review; stale and concurrent decisions
     ]);
     assert.equal(decisions.filter((decision) => decision.status === "fulfilled").length, 1);
     assert.equal(state.events.filter((event) => event.params[1] === "completed" || event.params[1] === "changes_requested").length, 1);
+    assert.ok(state.rounds[0].reviewed_at_utc);
     assert.equal(state.rounds[0].reviewed_by, 10);
     await assert.rejects(taskService.reviewTask(71, "completed", null, { id: 10, role: "manager" }, 0));
 });
@@ -242,6 +262,7 @@ test("a legacy submitted task without rounds remains reviewable without fabricat
     state.task.assignment_status = "accepted";
     await taskService.reviewTask(71, "completed", null, { id: 10, role: "manager" }, 0);
     assert.equal(state.task.status, "completed");
+    assert.ok(state.task.completed_at_utc);
     assert.equal(state.rounds.length, 0);
     assert.equal(state.events.length, 1);
 });
@@ -256,7 +277,7 @@ test("legacy progress updates do not turn accepted work back into Assigned", asy
     assert.equal(state.task.status, "changes_required");
 });
 
-test("forward acceptance still transfers the assignee and accepts the pending handoff", async () => {
+test("a Department Manager can accept a forwarded task and complete the existing handoff", async () => {
     state.task.assignment_status = "accepted";
     state.task.status = "in_progress";
     state.task.pending_assignee_id = 30;
@@ -265,13 +286,42 @@ test("forward acceptance still transfers the assignee and accepts the pending ha
     assert.equal(updated.assigned_to, 30);
     assert.equal(updated.pending_assignee_id, null);
     assert.equal(state.handoffs[0].status, "accepted");
+    assert.ok(state.handoffs[0].responded_at_utc);
     assert.equal(state.notifications.length, 1);
+});
+
+test("an employee can forward an accepted task to a Department Manager", async () => {
+    state.task.assignment_status = "accepted";
+    state.task.status = "in_progress";
+    state.task.assigned_to = 20;
+    const result = await taskService.handoffTask(71, 20, 30, "Please take over");
+    assert.equal(result.pending_assignee_id, 30);
+    assert.equal(state.notifications.at(-1).at(-1), "/employee-tasks");
+    assert.equal(state.handoffs.at(-1).to_user_id, 30);
+});
+
+test("Department Manager retains personal task acceptance, progress, and submission", async () => {
+    state.task.assigned_to = 30;
+    const accepted = await taskService.acceptTask(71, 30);
+    assert.equal(accepted.assigned_to, 30);
+    await taskService.updateTaskProgress(71, 30, 40);
+    await taskService.submitTask(71, 30, "Department Manager's own work");
+    assert.equal(state.task.status, "submitted");
+    assert.equal(state.rounds.at(-1).submitted_by, 30);
 });
 
 test("employee creators can review their own assigned task; unrelated employees cannot", async () => {
     state.task.status = "submitted";
     await assert.rejects(taskService.reviewTask(71, "completed", null, { id: 30, role: "employee" }, 0), /cannot review/);
     await taskService.reviewTask(71, "completed", null, { id: 10, role: "manager" }, 0);
+});
+
+test("Department Manager cannot review another user's task but retains creator review behavior", async () => {
+    state.task.status = "submitted";
+    await assert.rejects(taskService.reviewTask(71, "completed", null, { id: 30, role: "department_manager" }, 0), /cannot review/);
+    state.task.created_by = 30;
+    await taskService.reviewTask(71, "completed", null, { id: 30, role: "department_manager" }, 0);
+    assert.equal(state.task.status, "completed");
 });
 
 test("Needs Review filtering uses a separate all-match count query", async () => {
@@ -324,13 +374,17 @@ test("HTTP controller rejects blank/oversized summaries and blank change instruc
 test("reading employee task details does not change status or decide a pending submission", async () => {
     state.task.status = "submitted";
     state.task.assignment_status = "accepted";
+    state.task.responded_at = "2026-12-07 13:01:00";
+    state.task.responded_at_utc = "2026-12-07 07:31:00";
+    state.events.push({ id: 1, task_id: 71, event_type: "accepted", created_at: "2026-12-07 13:00:00", created_at_utc: "2026-12-07 07:30:00" });
     state.rounds.push({
         id: 1,
         task_id: 71,
         round_number: 1,
         summary: "Saved work summary",
         submitted_by: 20,
-        submitted_at: "2026-12-05 10:00:00",
+        submitted_at: "2026-12-07 13:02:00",
+        submitted_at_utc: "2026-12-07 07:32:00",
         decision: null,
         reviewed_by: null,
         reviewed_at: null,
@@ -338,6 +392,9 @@ test("reading employee task details does not change status or decide a pending s
     });
     const details = await taskService.getTaskDetailsForUser(71, { id: 20, role: "employee" });
     assert.equal(details.submission_rounds[0].summary, "Saved work summary");
+    assert.equal(details.task.responded_at, "2026-12-07T07:31:00.000Z");
+    assert.equal(details.timeline[0].created_at, "2026-12-07T07:30:00.000Z");
+    assert.equal(details.submission_rounds[0].submitted_at, "2026-12-07T07:32:00.000Z");
     assert.equal(details.submission_rounds[0].decision, null);
     assert.equal(state.task.status, "submitted");
     assert.equal(state.notifications.length, 0);

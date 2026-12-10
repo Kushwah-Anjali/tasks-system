@@ -26,7 +26,7 @@ export default function Settings() {
 
   const content = <div className="mx-auto w-full max-w-3xl space-y-5"><header><h1 id="settings-heading" tabIndex={-1}>Settings</h1><p className="mt-1 text-sm text-slate-600">Manage your profile and account password.</p></header><ProfileSettings userId={user.id} name={user.full_name} /><ChangePasswordForm /></div>;
   if (user.role === "admin") return <AdminLayout user={user}>{content}</AdminLayout>;
-  if (user.role === "employee") {
+  if (user.role === "employee" || user.role === "department_manager") {
     return <EmployeeDashboardLayout employeeId={user.id} employeeName={user.full_name} employeeInitials={getInitials(user.full_name)}>{content}</EmployeeDashboardLayout>;
   }
   return <DashboardLayout user={user}>{content}</DashboardLayout>;

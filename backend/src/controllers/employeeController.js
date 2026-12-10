@@ -18,12 +18,15 @@ const isAtLeastEighteen = (value) => {
 
 const createEmployee = async (req, res) => {
   const body = req.body || {};
+  const isDepartmentManager = req.user?.role === "department_manager";
+  if (isDepartmentManager && !req.user.can_add_team_employees) return res.status(403).json({ message: "You do not have permission to add employees to your team." });
+  if (isDepartmentManager && ((body.role && body.role !== "employee") || (body.reports_to_user_id != null && Number(body.reports_to_user_id) !== Number(req.user.id)))) return res.status(403).json({ message: "Department Managers may create only Employees reporting to themselves." });
   if (
     Object.prototype.hasOwnProperty.call(body, "role") &&
-    body.role !== "employee"
+    !["employee", "department_manager"].includes(body.role)
   ) {
-    return res.status(403).json({
-      message: "Managers can only create employee accounts.",
+    return res.status(400).json({
+      message: "Role must be Employee or Department Manager.",
     });
   }
 
@@ -38,6 +41,9 @@ const createEmployee = async (req, res) => {
     designation,
     joining_date: joiningDate,
   } = body;
+  const role = isDepartmentManager ? "employee" : (body.role || "employee");
+  const reportsToUserId = isDepartmentManager ? Number(req.user.id) : (body.reports_to_user_id == null ? null : body.reports_to_user_id);
+  if (reportsToUserId !== null && (!Number.isSafeInteger(reportsToUserId) || reportsToUserId <= 0)) return res.status(400).json({ message: "Invalid reporting manager id." });
 
   if (
     typeof fullName !== "string" || !fullName.trim() ||
@@ -74,6 +80,9 @@ const createEmployee = async (req, res) => {
       departmentId: Number(departmentId),
       designation: designation.trim(),
       joiningDate,
+      role,
+      reportsToUserId,
+      actorUserId: req.user.id,
     });
 
     return res.status(201).json({
@@ -81,6 +90,7 @@ const createEmployee = async (req, res) => {
       registrationNumber: result.registrationNumber,
     });
   } catch (error) {
+    if (error.code === "INVALID_REPORTING") return res.status(400).json({ message: error.message });
     if (error.code === "DUPLICATE_EMAIL" || error.code === "ER_DUP_ENTRY") {
       return res.status(409).json({
         message: "An account with this email already exists.",
@@ -111,6 +121,10 @@ const getAllEmployees = async (req, res) => {
       message: "Unable to retrieve employee records.",
     });
   }
+};
+const getReportingOptions = async (_req, res) => {
+  try { res.status(200).json({ managers: await employeeService.getReportingOptions() }); }
+  catch (error) { console.error("Reporting options error:", error.code || "UNKNOWN"); res.status(500).json({ message: "Unable to retrieve reporting options." }); }
 };
 const updateAttendancePermission = async (req, res) => {
   try {
@@ -152,6 +166,21 @@ const updateAttendancePermission = async (req, res) => {
     });
   }
 };
+const updateTeamPermissions = async (req, res) => {
+  const userId = Number(req.params.userId);
+  const body = req.body || {};
+  const fields = { canManageTeamAttendance: body.canManageTeamAttendance, canReviewTeamExpenses: body.canReviewTeamExpenses, canAddTeamEmployees: body.canAddTeamEmployees };
+  if (!Number.isSafeInteger(userId) || userId <= 0 || Object.values(fields).some(value => typeof value !== "boolean")) return res.status(400).json({ message: "A valid Department Manager and all three permission choices are required." });
+  try {
+    const result = await employeeService.updateTeamPermissions(userId, fields);
+    if (!result.affectedRows) return res.status(404).json({ message: "Department Manager not found." });
+    return res.status(200).json({ message: "Team permissions updated.", permissions: fields });
+  } catch (error) {
+    if (error.code === "HAS_PENDING_EXPENSES") return res.status(409).json({ message: error.message });
+    console.error("Team permissions error:", error.code || "UNKNOWN");
+    return res.status(500).json({ message: "Unable to update team permissions." });
+  }
+};
 const updateEmployee = async (req, res) => {
   try {
     const userId = Number(req.params.userId);
@@ -164,14 +193,10 @@ const updateEmployee = async (req, res) => {
     }
 
     const body = req.body || {};
-    if (
-      Object.prototype.hasOwnProperty.call(body, "role") &&
-      body.role !== "employee"
-    ) {
-      return res.status(403).json({
-        message: "Employee roles cannot be changed through this endpoint.",
-      });
-    }
+    const protectedFields = ["can_manage_attendance", "canManageAttendance", "status", "password", "is_admin", "permissions"];
+    if (protectedFields.some((field) => Object.prototype.hasOwnProperty.call(body, field))) return res.status(400).json({ message: "Protected account fields cannot be changed here." });
+    if (Object.hasOwn(body, "role") && !["employee", "department_manager"].includes(body.role)) return res.status(400).json({ message: "Invalid employee role." });
+    if (Object.hasOwn(body, "reports_to_user_id") && body.reports_to_user_id !== null && (!Number.isSafeInteger(body.reports_to_user_id) || body.reports_to_user_id <= 0)) return res.status(400).json({ message: "Invalid reporting manager id." });
 
     const {
       fullName,
@@ -246,6 +271,9 @@ const updateEmployee = async (req, res) => {
             : null,
         joiningDate: joiningDate || null,
         isActive,
+        role: body.role,
+        reportsToUserId: body.reports_to_user_id,
+        actorUserId: req.user.id,
       }
     );
 
@@ -260,6 +288,8 @@ const updateEmployee = async (req, res) => {
       employee,
     });
   } catch (error) {
+    if (["INVALID_REPORTING", "INVALID_ROLE", "HAS_REPORTS"].includes(error.code)) return res.status(error.code === "HAS_REPORTS" ? 409 : 400).json({ message: error.message });
+    if (error.code === "HAS_PENDING_EXPENSES") return res.status(409).json({ message: error.message });
     console.error("Update employee error:", error);
 
     if (error.code === "ER_DUP_ENTRY") {
@@ -302,6 +332,7 @@ const deactivateEmployee = async (req, res) => {
       employee,
     });
   } catch (error) {
+    if (error.code === "HAS_REPORTS") return res.status(409).json({ message: error.message });
     console.error("Deactivate employee error:", error.code || "UNKNOWN");
     return res.status(500).json({ message: "Unable to deactivate employee." });
   }
@@ -310,7 +341,9 @@ const deactivateEmployee = async (req, res) => {
 module.exports = {
   createEmployee,
   getAllEmployees,
+  getReportingOptions,
   updateAttendancePermission,
+  updateTeamPermissions,
   updateEmployee,
   deactivateEmployee,
 };

@@ -36,10 +36,8 @@ export default function ProtectedRoute({
             ? "/dashboard"
             : "/employee-dashboard";
 
-    if (
-        allowedRole &&
-        user.role !== allowedRole
-    ) {
+    const roleAllowed = !allowedRole || user.role === allowedRole || (allowedRole === "employee" && user.role === "department_manager");
+    if (!roleAllowed) {
         return (
             <Navigate
                 to={destination}
@@ -51,7 +49,7 @@ export default function ProtectedRoute({
     if (
         requireAttendanceView &&
         user.role !== "manager" &&
-        user.can_manage_attendance !== true
+        user.can_manage_attendance !== true && !(user.role === "department_manager" && user.can_manage_team_attendance === true)
     ) {
         return (
             <Navigate
@@ -61,7 +59,7 @@ export default function ProtectedRoute({
         );
     }
 
-    if (requiredDepartment && (user.role !== "employee" || user.department?.trim().toLowerCase() !== requiredDepartment.trim().toLowerCase())) {
+    if (requiredDepartment && (!(["employee", "department_manager"].includes(user.role)) || user.department?.trim().toLowerCase() !== requiredDepartment.trim().toLowerCase())) {
         return <Navigate to={destination} replace />;
     }
 

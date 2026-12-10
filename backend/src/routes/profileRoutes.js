@@ -5,7 +5,7 @@ const roleMiddleware = require("../middleware/roleMiddleware");
 const controller = require("../controllers/profileController");
 
 const router = express.Router();
-router.use(authMiddleware, roleMiddleware("admin", "manager", "employee"));
+router.use(authMiddleware, roleMiddleware("admin", "manager", "employee", "department_manager"));
 router.get("/", controller.getMyProfile);
 router.patch("/avatar", csrfOriginMiddleware, controller.updateMyAvatar);
 

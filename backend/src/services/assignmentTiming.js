@@ -30,7 +30,7 @@ const assignmentRounds = ({ startedAt, submittedAt, latestUpdate, workStatus, ev
     } else if (["approved", "rework_requested"].includes(eventType) && openRound) {
       openRound.reviewAt = event.createdAt || null;
       openRound.reviewWaitingDays = calendarDays(openRound.submittedAt, event.createdAt);
-      openRound.reviewOutcome = eventType === "approved" ? "Acknowledged" : "Reassigned with instructions";
+      openRound.reviewOutcome = eventType === "approved" ? "Acknowledged" : "Rework requested";
       openRound.reviewedBy = event.actorName || null;
       openRound.feedback = event.text || "";
       openRound = null;

@@ -19,7 +19,7 @@ const SORT_COLUMNS = {
   assignedToName: "(SELECT GROUP_CONCAT(assigned_user.full_name ORDER BY assigned_user.full_name SEPARATOR ', ') FROM lead_assignments assigned_work INNER JOIN users assigned_user ON assigned_user.id = assigned_work.user_id WHERE assigned_work.lead_id = l.id AND assigned_work.ended_at IS NULL)",
   latestRemark: "l.latest_remark",
   referral: "CONCAT_WS(' ', NULLIF(l.source, ''), NULLIF(l.source_detail, ''), NULLIF((SELECT source_member.full_name FROM users source_member WHERE source_member.id = l.source_team_member_user_id), ''), NULLIF(l.referred_by, ''), NULLIF(l.referrer_phone, ''), NULLIF(l.channel_partner, ''), NULLIF(l.suryamitra, ''))",
-  ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(l.completed_at) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, l.lead_date))",
+  ageDays: "GREATEST(0, DATEDIFF(CASE WHEN l.status = 'Completed' AND l.completed_at IS NOT NULL THEN DATE(l.completed_at) ELSE DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 330 MINUTE)) END, DATE(l.created_at)))",
 };
 
 // All cooperating lead transactions acquire this before lead/assignment locks.
@@ -194,7 +194,7 @@ const getActiveSalesEmployee = async (connection, userId, lock = false) => {
      FROM users u
      INNER JOIN employees e ON e.user_id = u.id
      INNER JOIN departments d ON d.id = e.department_id
-     WHERE u.id = ? AND u.role = 'employee' AND u.status = 'approved' AND u.is_active = 1
+     WHERE u.id = ? AND u.role IN ('employee', 'department_manager') AND u.status = 'approved' AND u.is_active = 1
        AND LOWER(TRIM(d.name)) = 'sales'
      LIMIT 1${lock ? " FOR UPDATE" : ""}`, [userId]
   );
@@ -373,9 +373,9 @@ const kolkataDate = (value) => {
   }).format(parsed);
 };
 
-const leadAgeDays = (row) => {
-  const start = dateOrdinal(row.lead_date);
-  const endDate = row.status === "Completed" && row.completed_at ? kolkataDate(row.completed_at) : policy.todayInKolkata();
+const leadAgeDays = (row, now = new Date()) => {
+  const start = dateOrdinal(kolkataDate(row.created_at));
+  const endDate = row.status === "Completed" && row.completed_at ? kolkataDate(row.completed_at) : policy.todayInKolkata(now);
   const end = dateOrdinal(endDate);
   return start === null || end === null ? null : Math.max(0, end - start);
 };
@@ -881,7 +881,7 @@ const getLeadSourceMembers = async () => {
 
 const getLeadAssigneeName = async (userId) => {
   const id = policy.validateId(userId, "Assignee id");
-  const [rows] = await db.promise().query("SELECT full_name FROM users WHERE id = ? AND role = 'employee' LIMIT 1", [id]);
+  const [rows] = await db.promise().query("SELECT full_name FROM users WHERE id = ? AND role IN ('employee', 'department_manager') LIMIT 1", [id]);
   return rows[0]?.full_name || null;
 };
 
@@ -958,8 +958,8 @@ const listLeads = async (query, userId, options = {}) => {
 
 const getLead = async (id, user, assignmentIdValue = null) => {
   const leadId = policy.validateId(id);
-  if (!["manager", "employee"].includes(user?.role)) throw new policy.LeadError("You do not have permission to access Leads.", 403, "FORBIDDEN");
-  if (user.role === "employee") {
+  if (!["manager", "employee", "department_manager"].includes(user?.role)) throw new policy.LeadError("You do not have permission to access Leads.", 403, "FORBIDDEN");
+  if (user.role !== "manager") {
     return withTransaction(async (connection) => {
       if (assignmentIdValue !== null) {
         const assignmentId = policy.validateAssignmentId(assignmentIdValue);
@@ -1119,7 +1119,7 @@ const updateBusinessDetails = async (id, body, user, requestKey) => {
   const leadId = policy.validateId(id); const { channelPartner, suryamitra } = policy.validateTermsBody(body);
   return withTransaction(async (connection) => {
     const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
-    const assignment = user.role === "employee" ? await lockActiveSalesAssignmentForUser(connection, leadId, user.id) : null;
+    const assignment = user.role !== "manager" ? await lockActiveSalesAssignmentForUser(connection, leadId, user.id) : null;
     policy.ensureTermsAccess(lead, assignment, user);
     await ensureUnusedRequest(connection, requestKey);
     const changes = {};
@@ -1589,7 +1589,7 @@ const ensureScheduleActor = async (connection, lead, user, requestedAssignmentId
 };
 const insertScheduleNotice = async (connection, { lead, assignment, actorId, actorRole, scheduleId, scheduleEventId, type, message }) => {
   if (!assignment) return;
-  const recipientId = actorRole === "employee" ? lead.created_by_user_id : assignment.user_id;
+  const recipientId = actorRole !== "manager" ? lead.created_by_user_id : assignment.user_id;
   await notify(connection, { recipientId, actorId, leadId: lead.id, assignmentId: assignment.id, scheduleId, scheduleEventId, type, title: type === "lead_schedule_review" ? "Scheduled contact needs acknowledgement" : "Scheduled contact updated", message });
 };
 const validateNewContact = (body) => {
@@ -1644,7 +1644,7 @@ const scheduleLeadFollowup = async (leadIdValue, body, user, assignmentIdValue, 
   const scheduleId = scheduleIdValue === null ? null : policy.validateId(scheduleIdValue, "Schedule id");
   return withTransaction(async (connection) => {
     const lead = await lockLead(connection, leadId); assertLeadMutable(lead);
-    const employeeActor = user.role === "employee";
+    const employeeActor = user.role === "employee" || user.role === "department_manager";
     if (!employeeActor && Object.hasOwn(body, "action")) throw new policy.LeadError("Managers schedule a date; only the assigned Sales employee selects Call or Visit.", 403, "FORBIDDEN", "action");
     if (employeeActor && !["call", "visit"].includes(body.action)) throw new policy.LeadError("Choose Call or Visit.", 400, "LEAD_INVALID", "action");
     if (!["Pending", "Follow-up"].includes(lead.status)) throw new policy.LeadError(`Scheduled contacts are available only while the lead is Pending or ${leadStatusLabel("Follow-up")}.`, 409, "INVALID_TRANSITION");
@@ -1740,8 +1740,8 @@ const acknowledgeSalesFollowupEvent = async (leadIdValue, eventIdValue, user, re
   });
 };
 const listSalesSchedules = async (query, user) => {
-  if (!["manager", "employee"].includes(user?.role)) throw new policy.LeadError("You do not have permission to access Sales schedules.", 403, "FORBIDDEN");
-  if (user.role === "employee") {
+  if (!["manager", "employee", "department_manager"].includes(user?.role)) throw new policy.LeadError("You do not have permission to access Sales schedules.", 403, "FORBIDDEN");
+  if (user.role !== "manager") {
     try { await getActiveSalesEmployee(db.promise(), user.id); }
     catch { throw new policy.LeadError("Sales employee access is required.", 403, "FORBIDDEN"); }
   }
@@ -1758,7 +1758,7 @@ const listSalesSchedules = async (query, user) => {
   if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(direction)) throw new policy.LeadError("Schedule sorting is invalid.");
   const now = getKolkataClock(); const tomorrow = new Date(`${now.date}T00:00:00Z`); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1); const tomorrowDate = tomorrow.toISOString().slice(0, 10);
   const filters = ["s.status = 'pending'", "l.status IN ('Pending','Follow-up')", "(s.assignment_id IS NULL OR (a.ended_at IS NULL AND a.assignment_type = 'sales'))"]; const params = [];
-  if (user.role === "employee") { filters.push("s.assignment_id IN (SELECT a.id FROM lead_assignments a WHERE a.user_id = ? AND a.assignment_type = 'sales' AND a.ended_at IS NULL)"); params.push(user.id); }
+  if (user.role !== "manager") { filters.push("s.assignment_id IN (SELECT a.id FROM lead_assignments a WHERE a.user_id = ? AND a.assignment_type = 'sales' AND a.ended_at IS NULL)"); params.push(user.id); }
   if (user.role === "manager" && query.employeeId && query.employeeId !== "all") { filters.push("a.user_id = ?"); params.push(policy.validateId(query.employeeId, "Employee id")); }
   if (leadType !== "all") { filters.push("l.lead_type = ?"); params.push(leadType); }
   if (search) { filters.push("(l.customer_name LIKE ? OR l.customer_phone LIKE ?)"); params.push(`%${search}%`, `%${search}%`); }
@@ -1797,7 +1797,7 @@ const getLeadSchedules = async (leadIdValue, user, assignmentIdValue = null) => 
 };
 
 module.exports = {
-  createLead, listLeads, getLead, listLeadExecutionAssignments, listMyLeads, listMyAssignmentHistory, listMyAssignmentHistoryForExport, getMyAssignmentHistory, submitEmployeeUpdate, saveEmployeeProgressRemark, reviewEmployeeUpdate, setManagerLeadStatus, getSalesAssignees, getLeadAssignees, getLeadSourceMembers,
+  createLead, listLeads, getLead, leadAgeDays, listLeadExecutionAssignments, listMyLeads, listMyAssignmentHistory, listMyAssignmentHistoryForExport, getMyAssignmentHistory, submitEmployeeUpdate, saveEmployeeProgressRemark, reviewEmployeeUpdate, setManagerLeadStatus, getSalesAssignees, getLeadAssignees, getLeadSourceMembers,
   getExecutionAssignees, getLeadAssigneeName, updateBusinessDetails, assignSalesLead, returnFinalToSales,
   assignExecution,
   reviewExecutionAssignment,

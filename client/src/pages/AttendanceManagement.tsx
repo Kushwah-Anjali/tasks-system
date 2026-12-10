@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 
 import AttendanceDateSelector from "../components/attendance/AttendanceDateSelector";
 import AttendanceHistoryModal from "../components/attendance/AttendanceHistoryModal";
@@ -28,11 +28,22 @@ const emptyEntry = (): AttendanceDraft => ({
     hasExistingRecord: false,
 });
 
+type AttendanceStatusFilter = AttendanceStatus | "all";
+const validDateParam = (value: string | null): value is string => {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+const statusParam = (value: string | null): AttendanceStatusFilter =>
+    value === "present" || value === "absent" || value === "half_day" ? value : "all";
+
 export default function AttendanceManagement() {
     const user = getCurrentUser();
     const today = getTodayIso();
-    const [selectedDate, setSelectedDate] =
-        useState(today);
+    const [searchParams, setSearchParams] = useSearchParams();
+    const dateFromUrl = searchParams.get("date");
+    const selectedDate = validDateParam(dateFromUrl) && dateFromUrl <= today ? dateFromUrl : today;
+    const statusFilter = statusParam(searchParams.get("status"));
     const [employees, setEmployees] = useState<
         AttendanceEmployee[]
     >([]);
@@ -120,9 +131,20 @@ export default function AttendanceManagement() {
     }
 
     const hasEditPermission =
-        user.can_manage_attendance === true;
+        user.can_manage_attendance === true || (user.role === "department_manager" && user.can_manage_team_attendance === true);
     const canEdit =
         hasEditPermission && selectedDate <= today;
+    const visibleEmployees = statusFilter === "all"
+        ? employees
+        : employees.filter((employee) => entries[employee.employeeId]?.hasExistingRecord && entries[employee.employeeId]?.status === statusFilter);
+
+    const updateFilterUrl = (date: string, status: AttendanceStatusFilter) => {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set("date", date);
+        if (status === "all") nextParams.delete("status");
+        else nextParams.set("status", status);
+        setSearchParams(nextParams, { replace: true });
+    };
 
     const updateEntry = (
         employeeId: number,
@@ -149,7 +171,7 @@ export default function AttendanceManagement() {
         }
 
         setErrorMessage("");
-        setSelectedDate(value);
+        updateFilterUrl(value, statusFilter);
     };
 
     const handleStatusChange = (
@@ -239,12 +261,15 @@ export default function AttendanceManagement() {
                     </p>
                 </div>
 
-                <AttendanceDateSelector
-                    value={selectedDate}
-                    max={today}
-                    onChange={handleDateChange}
-                />
-                <ExportExcelButton endpoint="/attendance/export" params={{ date: selectedDate, sortBy: attendanceSort.sortBy, sortDirection: attendanceSort.direction }} disabled={isLoading || employees.length === 0 || !(user.role === "manager" || user.can_manage_attendance === true)} />
+                <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-end">
+                    <AttendanceDateSelector
+                        value={selectedDate}
+                        max={today}
+                        onChange={handleDateChange}
+                    />
+                    <label className="text-sm font-medium text-slate-700">Status filter<select aria-label="Filter attendance by status" value={statusFilter} onChange={(event) => { const next = event.target.value as AttendanceStatusFilter; updateFilterUrl(selectedDate, next); }} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 sm:w-40"><option value="all">All statuses</option><option value="present">Present</option><option value="absent">Absent</option><option value="half_day">Half Day</option></select></label>
+                    <ExportExcelButton endpoint="/attendance/export" params={{ date: selectedDate, sortBy: attendanceSort.sortBy, sortDirection: attendanceSort.direction }} disabled={isLoading || employees.length === 0 || !(user.role === "manager" || user.can_manage_attendance === true)} />
+                </div>
             </div>
 
             <div className="flex flex-col gap-5">
@@ -259,8 +284,10 @@ export default function AttendanceManagement() {
                     <p className="mt-1 text-sm text-slate-600">{canEdit ? "Choose a status, mark late arrivals separately, then save each employee row." : "Attendance status and late arrivals are shown separately for the selected date."}</p>
                 </div>
 
-                <AttendanceTable
-                    employees={employees}
+                {!isLoading && statusFilter !== "all" && visibleEmployees.length === 0 ? (
+                    <div className="app-glass rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-600" role="status">No {statusFilter === "half_day" ? "half-day" : statusFilter} attendance records for {selectedDate}.</div>
+                ) : <AttendanceTable
+                    employees={visibleEmployees}
                     entries={entries}
                     canEdit={canEdit}
                     isLoading={isLoading}
@@ -279,7 +306,7 @@ export default function AttendanceManagement() {
                     sortBy={attendanceSort.sortBy}
                     sortDirection={attendanceSort.direction}
                     onSortChange={(sortBy, direction) => setAttendanceSort({ sortBy, direction })}
-                />
+                />}
             </div>
 
             <AttendanceHistoryModal

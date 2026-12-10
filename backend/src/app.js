@@ -15,6 +15,8 @@ const aiRoutes = require("./routes/aiRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const leadRoutes = require("./routes/leadRoutes");
 const profileRoutes = require("./routes/profileRoutes");
+const teamRoutes = require("./routes/teamRoutes");
+const expenseRoutes = require("./routes/expenseRoutes");
 const clientOrigins = require("./config/clientOrigins");
 app.use(cors({
   origin: clientOrigins,
@@ -42,6 +44,8 @@ app.use(
 app.use("/api/ai", aiRoutes);
 app.use("/api/leads", leadRoutes);
 app.use("/api/profile", profileRoutes);
+app.use("/api/team", teamRoutes);
+app.use("/api/expenses", expenseRoutes);
 app.use((req, res) => {
   return res.status(404).json({
     message: "API route not found",

@@ -83,6 +83,7 @@ const createAccount = async (req, res) => {
         departmentId: Number(departmentId),
         designation: designation.trim(),
         joiningDate,
+        actorUserId: req.user.id,
       });
     }
 
@@ -126,6 +127,7 @@ const setAccountActive = async (req, res) => {
       message: body.isActive ? "Account activated." : "Account deactivated.",
     });
   } catch (error) {
+    if (error.code === "HAS_REPORTS") return res.status(409).json({ message: error.message });
     console.error("Set account status failed:", error.code || "UNKNOWN");
     return res.status(500).json({ message: "Unable to update account status." });
   }

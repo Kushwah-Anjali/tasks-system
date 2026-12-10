@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { Plus } from "../components/ui/icons";
 import type { SortingState } from "@tanstack/react-table";
@@ -33,7 +34,12 @@ const DEFAULT_SORT: SortingState = [{ id: "due_date", desc: false }];
 
 export default function Tasks() {
     const user = getCurrentUser();
-    const [savedListState] = useState(() => readRouteListState("manager-tasks-list", { search: "", priority: "all" as TaskPriorityFilter, view: "active" as "active" | "completed" | "needs_review", scope: "all" as "all" | "assigned" | "created", assignedTo: "" as number | "", pageIndex: 0, pageSize: 10 as 10 | 25 | 50, sorting: DEFAULT_SORT }));
+    const [searchParams] = useSearchParams();
+    const openTasksShortcut = searchParams.get("view") === "active" && searchParams.get("scope") === "all";
+    const [savedListState] = useState(() => {
+        const saved = readRouteListState("manager-tasks-list", { search: "", priority: "all" as TaskPriorityFilter, view: "active" as "active" | "completed" | "needs_review", scope: "all" as "all" | "assigned" | "created", assignedTo: "" as number | "", pageIndex: 0, pageSize: 10 as 10 | 25 | 50, sorting: DEFAULT_SORT });
+        return openTasksShortcut ? { ...saved, search: "", priority: "all" as TaskPriorityFilter, view: "active" as const, scope: "all" as const, assignedTo: "" as number | "", pageIndex: 0 } : saved;
+    });
     const [tasks, setTasks] = useState<Task[]>([]);
     const [totalCount, setTotalCount] = useState(0);
     const [assignedTaskCount, setAssignedTaskCount] = useState(0);

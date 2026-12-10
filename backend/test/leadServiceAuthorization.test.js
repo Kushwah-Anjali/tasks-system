@@ -159,7 +159,7 @@ test("creation rejects an inactive or non-Sales assignee using employee profile 
   const input = { customerName: "Customer", phone: "9876543210", address: "Address", leadType: "Commercial", leadDate: require("../src/services/leadPolicy").todayInKolkata(), initialRemark: "Call", assignedToId: 77 };
   await assert.rejects(service.createLead(input, { id: 1, role: "manager" }, "request_123"), { code: "INVALID_ASSIGNEE" });
   const eligibilityQuery = calls.find(({ sql }) => sql.includes("LOWER(TRIM(d.name)) = 'sales'")).sql;
-  assert.match(eligibilityQuery, /u\.role = 'employee'/);
+  assert.match(eligibilityQuery, /u\.role IN \('employee', 'department_manager'\)/);
   assert.match(eligibilityQuery, /u\.status\s*=\s*'approved'/);
   assert.match(eligibilityQuery, /u\.is_active\s*=\s*1/);
 });
@@ -253,7 +253,7 @@ test("stale schedule acknowledgement after completion returns the system-closed 
   assert.equal(calls.some(({ sql }) => sql.startsWith("UPDATE lead_sales_followup_events")), false, "completion resolution is not overwritten as manager-reviewed");
 });
 
-test("employee update submission is current-assignment scoped and does not update business status", async () => {
+test("Department Manager update submission is current-assignment scoped and does not update business status", async () => {
   const leadRow = { id: 5, customer_name: "Customer", customer_phone: "9876543210", address: "Address", source: null, referred_by: null, referrer_phone: null, channel_partner: "CP", suryamitra: "SM", initial_department_name: "Sales", current_department_name: "Sales", department_id: 3, current_department_id: 3, lead_date: "2026-01-01", status: "Follow-up", initial_remark: "Initial", latest_remark: "Old", next_follow_up_date: null, created_at: new Date(), created_by_user_id: 1, creator_name: "Manager", assigned_to_user_id: 42, assignee_name: "Employee", assigned_department_id: 3, needs_creator_review: 0, review_kind: null, final_confirmed_at: null, version: 2 };
   const assignment = { id: 7, lead_id: 5, user_id: 42, department_id: 3, assignment_type: "sales", work_status: "assigned", employee_name: "Employee", department_name: "Sales", started_at: new Date(Date.now() - 1000), ended_at: null };
   const calls = [];
@@ -271,14 +271,14 @@ test("employee update submission is current-assignment scoped and does not updat
     if (sql.includes("FROM lead_activities a INNER JOIN users")) return [{ id: 18, actor_user_id: 42, actor_name: "Employee", event_type: "employee_update_submitted", message: "Called customer", metadata: JSON.stringify({ assignmentId: 7 }), created_at: new Date() }];
     return [];
   });
-  const result = await service.submitEmployeeUpdate("5", { remark: "Called customer" }, { id: 42, role: "employee" }, "7", "request_789");
+  const result = await service.submitEmployeeUpdate("5", { remark: "Called customer" }, { id: 42, role: "department_manager" }, "7", "request_789");
   assert.equal(result.status, "Follow-up");
   assert.equal(result.needsCreatorReview, true);
   assert.equal(result.reviewKind, "manager_update");
   assert.equal(Object.hasOwn(result, "creatorId"), false, "employee detail responses omit manager-only creator identity fields");
   assert.equal(result.assignments.length, 1, "employee detail responses include only the current assignment");
-  await assert.rejects(service.submitEmployeeUpdate("5", { remark: "Called customer again" }, { id: 42, role: "employee" }, "7", "request_duplicate"), { code: "DUPLICATE_SUBMISSION" });
-  await assert.rejects(service.submitEmployeeUpdate("5", { remark: "No status edits", status: "Final" }, { id: 42, role: "employee" }, "7", "request_790"), { code: "LEAD_INVALID" });
+  await assert.rejects(service.submitEmployeeUpdate("5", { remark: "Called customer again" }, { id: 42, role: "department_manager" }, "7", "request_duplicate"), { code: "DUPLICATE_SUBMISSION" });
+  await assert.rejects(service.submitEmployeeUpdate("5", { remark: "No status edits", status: "Final" }, { id: 42, role: "department_manager" }, "7", "request_790"), { code: "LEAD_INVALID" });
   const update = calls.find(({ sql }) => sql.startsWith("UPDATE leads SET latest_remark"));
   assert.ok(update);
   assert.doesNotMatch(update.sql, /status\s*=/i);
@@ -318,7 +318,7 @@ test("saving a daily progress remark adds activity without changing submission o
   assert.equal(calls.filter(({ sql }) => sql.startsWith("INSERT INTO lead_activities")).length, 1);
 });
 
-test("the assigned Sales employee selects a method with old/new activity and schedule history", async () => {
+test("a Department Manager in Sales selects a method with the existing assignment history", async () => {
   const leadRow = { id: 5, customer_name: "Customer", customer_phone: "9876543210", address: "Address", source: null, lead_type: "Residential", initial_department_name: "Sales", current_department_name: "Sales", department_id: 3, current_department_id: 3, lead_date: "2026-01-01", status: "Follow-up", initial_remark: "Initial", latest_remark: "Initial", next_follow_up_date: null, created_at: new Date(), created_by_user_id: 1, creator_name: "Manager", needs_creator_review: 0, review_kind: null, version: 2 };
   const assignment = { id: 7, lead_id: 5, user_id: 42, department_id: 3, assignment_type: "sales", work_status: "assigned", employee_name: "Employee", employee_email: "employee@example.test", department_name: "Sales", assigned_by_name: "Manager", started_at: new Date(Date.now() - 86400000), ended_at: null };
   const schedule = { id: 8, lead_id: 5, assignment_id: 7, action: null, scheduled_date: "2099-01-02", scheduled_time: null, note: null, status: "pending", version: 2, created_by_name: "Manager", updated_by_name: "Manager", pending_review_count: 1 };
@@ -344,7 +344,7 @@ test("the assigned Sales employee selects a method with old/new activity and sch
     if (sql.startsWith("INSERT INTO notifications")) return { insertId: 1 };
     throw new Error(`Unexpected query ${sql}`);
   });
-  const result = await service.selectScheduleMethod("5", 8, { action: "visit", expectedVersion: 2 }, { id: 42, role: "employee", full_name: "Employee" }, "7", "schedule_method_123");
+  const result = await service.selectScheduleMethod("5", 8, { action: "visit", expectedVersion: 2 }, { id: 42, role: "department_manager", full_name: "Employee" }, "7", "schedule_method_123");
   assert.equal(result.schedules[0].action, "visit");
   assert.equal(schedule.scheduled_date, "2099-01-02");
   const methodEvent = calls.find(({ sql }) => sql.includes("INSERT INTO lead_sales_followup_events"));
@@ -408,7 +408,7 @@ test("employee history is scoped to an owned ended assignment and returns only i
     if (sql.includes("FROM lead_sales_followup_events e")) return [];
     throw new Error(`Unexpected query ${sql}`);
   });
-  const result = await service.getMyAssignmentHistory("5", "7", { id: 42, role: "employee" });
+  const result = await service.getMyAssignmentHistory("5", "7", { id: 42, role: "department_manager" });
   assert.equal(result.assignment.outcome, "Reassigned (not completed)");
   assert.equal(result.overallLeadStatus, "Working");
   assert.equal(result.submittedRemarks[0].text, "My original work");
@@ -448,7 +448,7 @@ test("employee current lead rows retain assignment ownership and only linked act
     throw new Error(`Unexpected query ${sql}`);
   });
   const response = await service.listMyLeads(
-    { id: 42, role: "employee" },
+    { id: 42, role: "department_manager" },
     { page: 1, pageSize: 10, sortBy: "customerName", sortDirection: "asc" }
   );
   assert.equal(response.total, 1);

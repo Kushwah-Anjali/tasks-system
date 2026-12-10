@@ -5,6 +5,7 @@ const attendanceService = require("../services/attendanceService");
 const employeeService = require("../services/employeeService");
 const adminService = require("../services/adminService");
 const dashboardService = require("../services/dashboardService");
+const expenseService = require("../services/expenseService");
 const { sendWorkbook, MAX_EXPORT_ROWS } = require("../services/excelExportService");
 const { listMyLeads } = leadService;
 
@@ -34,6 +35,18 @@ const asTime = (value) => {
   const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(value || ""));
   if (!match || Number(match[1]) > 23 || Number(match[2]) > 59 || Number(match[3] || 0) > 59) return "";
   return (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] || 0)) / 86400;
+};
+const asKolkataDateTime = (value) => {
+  if (!value) return "";
+  const date = typeof value === "number" ? new Date(value * 1000) : value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const part = (name) => Number(parts.find((item) => item.type === name)?.value || 0);
+  return (Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second")) / 86400000) + 25569;
+};
+const spreadsheetText = (value) => {
+  const result = asText(value);
+  return /^[=+\-@\t\r]/.test(result) ? `'${result}` : result;
 };
 const dateColumn = { numFmt: "dd mmm yyyy" };
 const timeColumn = { numFmt: "hh:mm AM/PM" };
@@ -85,6 +98,66 @@ const exportTasks = async (req, res) => {
   } catch (cause) { return error(res, cause); }
 };
 
+const exportExpenses = async (req, res) => {
+  try {
+    const filters = {
+      scope: text(req.query, "scope", "mine"), tab: text(req.query, "tab", "history"),
+      search: text(req.query, "search"), dateFrom: text(req.query, "dateFrom"), dateTo: text(req.query, "dateTo"),
+      month: text(req.query, "month"), personId: text(req.query, "personId"), status: text(req.query, "status"), expenseDate: text(req.query, "expenseDate"), sortBy: text(req.query, "sortBy", "date"), sortDirection: text(req.query, "sortDirection", "desc"),
+    };
+    const scopeName = { mine: "My expenses", team: "Team expenses", company: "Team expenses (company-wide authority)" }[filters.scope] || "Expenses";
+    const statusName = { awaiting_team_review: "Awaiting Team Review", awaiting_final_approval: "Awaiting Final Approval", returned: "Returned", approved: "Approved", recorded: "Recorded" };
+    const rows = await expenseService.listForExport(req.user, filters);
+    const monthly = Boolean(filters.month);
+    const monthName = monthly ? new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", month: "long", year: "numeric" }).format(new Date(`${filters.month}-01T12:00:00Z`)) : "";
+    const selectedPerson = monthly && filters.personId ? (await expenseService.getExpenseTeamMembers(req.user)).find((person) => Number(person.user_id) === Number(filters.personId))?.full_name || `User ${filters.personId}` : "All Team Members";
+    const summaryFilters = monthly ? `${monthName}; ${scopeName}; person ${selectedPerson}; status ${filters.status ? statusName[filters.status] : "all"}; search ${filters.search || "none"}${filters.expenseDate ? `; date ${filters.expenseDate}` : ""}` : "";
+    const cents = (value) => Math.round(Number(value || 0) * 100);
+    const fuelCents = rows.reduce((sum, row) => sum + cents(row.fuel_amount), 0);
+    const otherCents = rows.reduce((sum, row) => sum + cents(row.other_amount), 0);
+    const kilometreHundredths = rows.reduce((sum, row) => sum + cents(row.kilometres), 0);
+    const statusCounts = { approved: 0, recorded: 0, awaiting_team_review: 0, awaiting_final_approval: 0, returned: 0 };
+    for (const row of rows) if (Object.hasOwn(statusCounts, row.status)) statusCounts[row.status] += 1;
+    await sendWorkbook(res, {
+      filename: `${filenameSlug(filters.scope)}-expenses-${filenameDate()}.xlsx`, sheetName: "Expenses",
+      filters: `${scopeName}; tab ${filters.tab}; ${monthly ? summaryFilters : `status ${filters.status ? statusName[filters.status] : "all"}; dates ${filters.dateFrom || "any"} to ${filters.dateTo || "any"}; search ${filters.search || "none"}`}`,
+      ...(monthly ? { summarySheet: {
+        name: "Monthly Summary", filters: summaryFilters,
+        columns: [{ key: "metric", label: "Monthly Summary", width: 34 }, { key: "value", label: "Value", width: 20 }],
+        rows: [
+          { metric: "Total Fuel Expense", value: fuelCents / 100, numFmt: '₹#,##0.00' },
+          { metric: "Total Other Expense", value: otherCents / 100, numFmt: '₹#,##0.00' },
+          { metric: "Total Company Expense", value: (fuelCents + otherCents) / 100, numFmt: '₹#,##0.00' },
+          { metric: "Total Kilometres (informational)", value: kilometreHundredths / 100, numFmt: "0.00" },
+          { metric: "Matching Entries", value: rows.length, numFmt: "0" },
+          { metric: "Approved", value: statusCounts.approved, numFmt: "0" },
+          { metric: "Recorded", value: statusCounts.recorded, numFmt: "0" },
+          { metric: "Awaiting Team Review", value: statusCounts.awaiting_team_review, numFmt: "0" },
+          { metric: "Awaiting Final Approval", value: statusCounts.awaiting_final_approval, numFmt: "0" },
+          { metric: "Returned for Correction", value: statusCounts.returned, numFmt: "0" },
+        ],
+      } } : {}),
+      columns: [
+        { key: "expense_date", label: "Date", width: 15, ...dateColumn },
+        ...(filters.scope === "mine" ? [] : [{ key: "submitter_name", label: "Employee", width: 24 }]),
+        { key: "work_description", label: "Site / Description", width: 40, wrap: true },
+        { key: "kilometres", label: "Kilometres", width: 14, numFmt: "0.00" },
+        { key: "fuel_amount", label: "Fuel", width: 14, numFmt: '₹#,##0.00' },
+        { key: "other_amount", label: "Other", width: 14, numFmt: '₹#,##0.00' },
+        { key: "total_amount", label: "Total", width: 14, numFmt: '₹#,##0.00' },
+        { key: "status", label: "Status", width: 24 },
+        { key: "submitted_at", label: "Submitted At (IST)", width: 23, numFmt: "dd mmm yyyy hh:mm AM/PM" },
+      ],
+      rows: arrayRows(rows, (row) => ({
+        ...row, work_description: spreadsheetText(row.work_description), submitter_name: spreadsheetText(row.submitter_name),
+        expense_date: asDate(row.expense_date), submitted_at: asKolkataDateTime(row.submitted_at_epoch),
+        kilometres: Number(row.kilometres), fuel_amount: Number(row.fuel_amount), other_amount: Number(row.other_amount),
+        total_amount: Number(row.total_amount), status: statusName[row.status] || spreadsheetText(row.status),
+      })),
+    });
+  } catch (cause) { return error(res, cause); }
+};
+
 const exportLeads = async (req, res) => {
   try {
     const query = { ...req.query }; query.page = "1"; query.pageSize = "50";
@@ -108,7 +181,7 @@ const exportAttendance = async (req, res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > filenameDate()) throw Object.assign(new Error("Choose a valid attendance date that is not in the future."), { statusCode: 400 });
     const sortBy = text(req.query, "sortBy", "employee"); const sortDirection = text(req.query, "sortDirection", "asc");
     if (!["employee", "department", "designation", "status", "late"].includes(sortBy) || !["asc", "desc"].includes(sortDirection)) throw Object.assign(new Error("Unsupported attendance sort option."), { statusCode: 400 });
-    const rows = await attendanceService.getDailyAttendance(date, MAX_EXPORT_ROWS + 1, sortBy, sortDirection);
+    const rows = await attendanceService.getDailyAttendance(date, MAX_EXPORT_ROWS + 1, sortBy, sortDirection, req.user.role === "department_manager" && !req.user.can_manage_attendance ? req.user.id : null);
     await sendWorkbook(res, { filename: `attendance-${date}.xlsx`, sheetName: "Attendance", filters: `Date ${date}; sort ${sortBy} ${sortDirection}`,
       columns: [ { key: "full_name", label: "Employee", width: 24 }, { key: "email", label: "Email", width: 30 }, { key: "department", label: "Department", width: 20 },
         { key: "designation", label: "Designation", width: 22 }, { key: "attendance_status", label: "Attendance", width: 16 }, { key: "late", label: "Late", width: 12 },
@@ -123,7 +196,7 @@ const exportEmployeeAttendance = async (req, res) => {
     if (!Number.isSafeInteger(employeeId) || employeeId <= 0 || !Number.isInteger(year) || year < 1000 || year > 9999 || !Number.isInteger(month) || month < 1 || month > 12) {
       throw Object.assign(new Error("Choose a valid employee and month."), { statusCode: 400 });
     }
-    const records = await attendanceService.getEmployeeAttendance(employeeId, year, month, MAX_EXPORT_ROWS + 1);
+    const records = await attendanceService.getEmployeeAttendance(employeeId, year, month, MAX_EXPORT_ROWS + 1, req.user);
     await sendWorkbook(res, { filename: `attendance-history-${year}-${String(month).padStart(2, "0")}.xlsx`, sheetName: "Attendance history", filters: `Month ${year}-${String(month).padStart(2, "0")}`,
       columns: [ { key: "attendance_date", label: "Date", width: 16, ...dateColumn }, { key: "attendance_status", label: "Status", width: 16 }, { key: "late", label: "Late", width: 12 }, { key: "late_time", label: "Late time", width: 14, ...timeColumn }, { key: "marked_by_name", label: "Marked by", width: 24 } ],
       rows: arrayRows(records, (record) => ({ ...record, attendance_date: asDate(record.attendance_date), attendance_status: ({ present: "Present", absent: "Absent", half_day: "Half Day" }[record.status] || record.status), late: record.is_late ? "Yes" : "No", late_time: asTime(record.late_time) })) });
@@ -155,13 +228,13 @@ const exportEmployees = async (req, res) => {
     const search = text(req.query, "search").trim().toLowerCase();
     const department = text(req.query, "department"); const status = text(req.query, "status");
     const sortBy = text(req.query, "sortBy", "employee"); const direction = text(req.query, "sortDirection", "asc");
-    const sortColumns = { employee: "full_name", registrationNumber: "registration_number", department: "department", designation: "designation", joiningDate: "joining_date", status: "is_active" };
+    const sortColumns = { employee: "full_name", registrationNumber: "registration_number", department: "department", role: "role", reportsToName: "reports_to_name", designation: "designation", joiningDate: "joining_date", status: "is_active" };
     if (!Object.hasOwn(sortColumns, sortBy) || !["asc", "desc"].includes(direction)) throw Object.assign(new Error("Unsupported employee sort option."), { statusCode: 400 });
     if (status && !["Active", "Inactive"].includes(status)) throw Object.assign(new Error("Unsupported employee status filter."), { statusCode: 400 });
     const matching = await employeeService.getEmployeesForExport({ search, department, status, sortBy, direction, limit: MAX_EXPORT_ROWS + 1 });
     await sendWorkbook(res, { filename: `employees-${filenameDate()}.xlsx`, sheetName: "Employees", filters: `Department ${department || "all"}; status ${status || "all"}; search ${search || "none"}`,
       columns: [ { key: "full_name", label: "Employee", width: 25 }, { key: "registration_number", label: "Registration number", width: 22 }, { key: "email", label: "Email", width: 30 },
-        { key: "department", label: "Department", width: 20 }, { key: "designation", label: "Designation", width: 22 },
+        { key: "department", label: "Department", width: 20 }, { key: "role", label: "Role", width: 20 }, { key: "reports_to_name", label: "Reports to", width: 24 }, { key: "designation", label: "Designation", width: 22 },
         { key: "joining_date", label: "Joining date", width: 16, ...dateColumn }, { key: "employee_status", label: "Status", width: 14 }, { key: "attendance_access", label: "Attendance access", width: 20 } ],
       rows: arrayRows(matching, (row) => ({ ...row, registration_number: asText(row.registration_number), joining_date: asDate(row.joining_date), employee_status: Number(row.is_active) ? "Active" : "Inactive", attendance_access: Number(row.can_manage_attendance) ? "Granted" : "Not granted" })) });
   } catch (cause) { return error(res, cause); }
@@ -256,4 +329,4 @@ const exportEmployeeLeads = async (req, res) => {
   } catch (cause) { return error(res, cause); }
 };
 
-module.exports = { exportTasks, exportLeads, exportLeadAssignments, exportAttendance, exportEmployeeAttendance, exportTodayAttendance, exportEmployees, exportAccounts, exportEmployeeTasks, exportEmployeeLeads };
+module.exports = { exportTasks, exportExpenses, exportLeads, exportLeadAssignments, exportAttendance, exportEmployeeAttendance, exportTodayAttendance, exportEmployees, exportAccounts, exportEmployeeTasks, exportEmployeeLeads };

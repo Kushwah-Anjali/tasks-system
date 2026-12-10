@@ -49,6 +49,8 @@ export const getEmployeeAttendance = async (
     return response.data.attendance;
 };
 
+export const getMyAttendanceIdentity = async () => (await api.get<{employee:{employee_id:number;full_name:string;email:string;department:string|null;designation:string|null}}>("/attendance/me")).data.employee;
+
 export const getEmployeeAttendanceSummary = async (
     employeeId: number,
     year: number,

@@ -25,4 +25,6 @@ export const logout = async (): Promise<void> => {
     await api.post("/auth/logout");
 };
 
+export const getSessionUser = async () => (await api.get<{ user: LoginResponse["user"] }>("/auth/me")).data.user;
+
 export type { AuthUser };

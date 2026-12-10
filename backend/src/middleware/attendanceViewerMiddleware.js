@@ -7,7 +7,8 @@ const attendanceViewerMiddleware = (req, res, next) => {
 
     const canViewAttendance =
         req.user.role === "manager" ||
-        req.user.can_manage_attendance === true;
+        req.user.can_manage_attendance === true ||
+        (req.user.role === "department_manager" && req.user.can_manage_team_attendance === true);
 
     if (!canViewAttendance) {
         return res.status(403).json({

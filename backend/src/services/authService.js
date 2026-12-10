@@ -16,6 +16,9 @@ const login = async ({ email, password }) => {
             status,
             is_active,
             can_manage_attendance,
+            can_manage_team_attendance,
+            can_review_team_expenses,
+            can_add_team_employees,
             (SELECT d.name FROM employees e INNER JOIN departments d ON d.id = e.department_id WHERE e.user_id = users.id LIMIT 1) AS department
          FROM users
          WHERE email = ?
@@ -77,8 +80,25 @@ const login = async ({ email, password }) => {
             department: user.department || null,
             can_manage_attendance:
                 Number(user.can_manage_attendance) === 1,
+            can_manage_team_attendance: Number(user.can_manage_team_attendance) === 1,
+            can_review_team_expenses: Number(user.can_review_team_expenses) === 1,
+            can_add_team_employees: Number(user.can_add_team_employees) === 1,
         },
     };
+};
+
+const getSessionUser = async (userId) => {
+    const [users] = await db.promise().query(
+        `SELECT id,full_name,email,role,can_manage_attendance,can_manage_team_attendance,can_review_team_expenses,can_add_team_employees,
+            (SELECT d.name FROM employees e INNER JOIN departments d ON d.id=e.department_id WHERE e.user_id=users.id LIMIT 1) AS department
+         FROM users WHERE id=? AND status='approved' AND is_active=1 LIMIT 1`,
+        [userId]
+    );
+    if (!users[0]) return null;
+    const user = users[0];
+    return { id:user.id,full_name:user.full_name,email:user.email,role:user.role,department:user.department||null,
+        can_manage_attendance:Number(user.can_manage_attendance)===1,can_manage_team_attendance:Number(user.can_manage_team_attendance)===1,
+        can_review_team_expenses:Number(user.can_review_team_expenses)===1,can_add_team_employees:Number(user.can_add_team_employees)===1 };
 };
 
 const logout = async (sessionToken) => {
@@ -142,6 +162,7 @@ const changePassword = async ({ userId, currentPassword, newPassword }) => {
 
 module.exports = {
     login,
+    getSessionUser,
     logout,
     changePassword,
 };

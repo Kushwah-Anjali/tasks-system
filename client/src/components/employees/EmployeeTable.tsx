@@ -119,6 +119,9 @@ export default function EmployeeTable({
         ),
       }),
 
+      columnHelper.accessor("role", { header: "Role", cell: info => <span className="text-sm text-[#334155]">{info.getValue() === "department_manager" ? "Department Manager" : "Employee"}</span> }),
+      columnHelper.accessor("reportsToName", { header: "Reports to", cell: info => <span className="text-sm text-[#334155]">{info.getValue() || "Unassigned"}</span> }),
+
       columnHelper.accessor("designation", {
         header: "Designation",
         cell: (info) => (

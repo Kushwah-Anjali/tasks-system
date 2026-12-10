@@ -8,6 +8,7 @@ import {
   CalendarCheck2,
   ClipboardList,
   ContactRound,
+  BriefcaseBusiness,
   Settings,
   X,
 } from "../ui/icons";
@@ -25,6 +26,8 @@ const navItems: NavItem[] = [
   { label: "Attendance", icon: <CalendarCheck2 className="h-[18px] w-[18px]" />, path: "/attendance" },
   { label: "Tasks", icon: <ClipboardList className="h-[18px] w-[18px]" />, path: "/tasks" },
   { label: "Leads", icon: <ContactRound className="h-[18px] w-[18px]" />, path: "/leads", managerOnly: true },
+  { label: "My Expenses", icon: <BriefcaseBusiness className="h-[18px] w-[18px]" />, path: "/my-expenses" },
+  { label: "Expense Management", icon: <BriefcaseBusiness className="h-[18px] w-[18px]" />, path: "/expense-management", managerOnly: true },
   { label: "Settings", icon: <Settings className="h-[18px] w-[18px]" />, path: "/settings" },
 ];
 

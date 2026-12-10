@@ -1,4 +1,21 @@
 const db = require("../config/db");
+const noAccess = () => Object.assign(new Error("You do not have permission to access this employee's attendance."), { statusCode: 403 });
+const getOwnEmployeeIdentity = async (userId) => {
+    const [rows] = await db.promise().query(`SELECT e.id AS employee_id,u.full_name,u.email,d.name AS department,e.designation
+      FROM employees e INNER JOIN users u ON u.id=e.user_id LEFT JOIN departments d ON d.id=e.department_id WHERE u.id=? AND u.role IN ('employee','department_manager') LIMIT 1`, [userId]);
+    return rows[0] || null;
+};
+const authorizeEmployee = async (employeeId, user) => {
+    const [rows] = await db.promise().query("SELECT e.user_id FROM employees e WHERE e.id=? LIMIT 1", [employeeId]);
+    const ownerId = rows[0]?.user_id;
+    if (!ownerId) throw Object.assign(new Error("Employee not found"), { statusCode: 404 });
+    if (user.role === "manager" || user.can_manage_attendance === true || Number(ownerId) === Number(user.id)) return;
+    if (user.role === "department_manager" && user.can_manage_team_attendance === true) {
+        const [reports] = await db.promise().query("SELECT 1 FROM user_reporting_relationships WHERE user_id=? AND reports_to_user_id=? LIMIT 1", [ownerId,user.id]);
+        if (reports.length) return;
+    }
+    throw noAccess();
+};
 
 const markAttendance = async ({
     employeeId,
@@ -7,20 +24,22 @@ const markAttendance = async ({
     isLate,
     lateTime,
     markedBy,
+    teamScopeUserId = null,
 }) => {
     const connection = db.promise();
 
     // Make sure employee exists
     const [employees] = await connection.query(
-        `SELECT id
-         FROM employees
-         WHERE id = ?
-         LIMIT 1`,
+        `SELECT e.id, e.user_id FROM employees e WHERE e.id = ? LIMIT 1`,
         [employeeId]
     );
 
     if (employees.length === 0) {
         throw new Error("Employee not found");
+    }
+    if (teamScopeUserId !== null) {
+        const [reports] = await connection.query("SELECT 1 FROM user_reporting_relationships WHERE user_id=? AND reports_to_user_id=? LIMIT 1", [employees[0].user_id,teamScopeUserId]);
+        if (!reports.length) throw noAccess();
     }
 
     let finalIsLate = isLate ? 1 : 0;
@@ -91,7 +110,7 @@ const markAttendance = async ({
  * LEFT JOIN is important:
  * employees without attendance will still appear.
  */
-const getDailyAttendance = async (attendanceDate, limit = null, sortBy = "employee", sortDirection = "asc") => {
+const getDailyAttendance = async (attendanceDate, limit = null, sortBy = "employee", sortDirection = "asc", teamScopeUserId = null) => {
     const connection = db.promise();
     const sortColumns = {
         employee: "users.full_name",
@@ -136,9 +155,10 @@ const getDailyAttendance = async (attendanceDate, limit = null, sortBy = "employ
         ON marker.id = attendance.marked_by
 
      WHERE users.is_active = 1
+       ${teamScopeUserId === null ? "" : "AND users.id IN (SELECT r.user_id FROM user_reporting_relationships r WHERE r.reports_to_user_id = ?)"}
 
      ORDER BY (${sortColumns[sortBy]} IS NULL) ASC, ${sortColumns[sortBy]} ${sortDirection.toUpperCase()}, employees.id ASC${limit === null ? "" : " LIMIT ?"}`,
-    limit === null ? [attendanceDate] : [attendanceDate, limit]
+    teamScopeUserId === null ? (limit === null ? [attendanceDate] : [attendanceDate, limit]) : (limit === null ? [attendanceDate, teamScopeUserId] : [attendanceDate, teamScopeUserId, limit])
 );
 
     return employees;
@@ -152,8 +172,10 @@ const getEmployeeAttendance = async (
     employeeId,
     year,
     month,
-    limit = null
+    limit = null,
+    user = {}
 ) => {
+    await authorizeEmployee(employeeId, user);
     const connection = db.promise();
 
     const [attendance] = await connection.query(
@@ -186,8 +208,10 @@ const getEmployeeAttendance = async (
 const getEmployeeAttendanceSummary = async (
   employeeId,
   year,
-  month
+    month,
+    user = {}
 ) => {
+  await authorizeEmployee(employeeId, user);
   const connection = db.promise();
 
   const [summary] = await connection.query(
@@ -215,6 +239,7 @@ const getEmployeeAttendanceSummary = async (
   };
 };
 module.exports = {
+    getOwnEmployeeIdentity,
     markAttendance,
     getDailyAttendance,
     getEmployeeAttendance,

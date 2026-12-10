@@ -155,8 +155,20 @@ const changePassword = async (req, res) => {
     }
 };
 
+const currentUser = async (req, res) => {
+    try {
+        const user = await authService.getSessionUser(req.user.id);
+        if (!user) return res.status(401).json({ message: "Authentication required." });
+        return res.json({ user });
+    } catch (error) {
+        console.error("Session user refresh failed:", error.code || "UNKNOWN");
+        return res.status(500).json({ message: "Unable to refresh account permissions." });
+    }
+};
+
 module.exports = {
     login,
+    currentUser,
     logout,
     changePassword,
 };

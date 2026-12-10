@@ -135,7 +135,7 @@ export interface HandoffTaskPayload {
 export interface TaskAssignee {
     id: number;
     full_name: string;
-    role: "manager" | "employee";
+    role: "manager" | "employee" | "department_manager";
 }
 
 

@@ -53,6 +53,8 @@ const registerSchema = z
     joiningDate: z
       .string()
       .min(1, "Joining date is required."),
+    role: z.enum(["employee", "department_manager"]).default("employee"),
+    reportsToUserId: z.string().default(""),
   })
   .refine(
     (data) => data.password === data.confirmPassword,
@@ -106,6 +108,8 @@ interface RegisterFormProps {
   isSubmitting?: boolean;
   errorMessage?: string;
   onCancel?: () => void;
+  showHierarchyControls?: boolean;
+  reportingOptions?: { id: number; full_name: string; role: "manager" | "department_manager" }[];
 }
 
 export default function RegisterForm({
@@ -115,6 +119,8 @@ export default function RegisterForm({
   isSubmitting = false,
   errorMessage,
   onCancel,
+  showHierarchyControls = false,
+  reportingOptions = [],
 }: RegisterFormProps) {
   const {
     register,
@@ -122,7 +128,7 @@ export default function RegisterForm({
     watch,
     setValue,
     formState: { errors },
-  } = useForm<RegisterFormValues>({
+  } = useForm<z.input<typeof registerSchema>, unknown, RegisterFormValues>({
     resolver: zodResolver(registerSchema),
     mode: "onBlur",
 
@@ -136,6 +142,8 @@ export default function RegisterForm({
       departmentId: 0,
       designation: "",
       joiningDate: "",
+      role: "employee",
+      reportsToUserId: "",
     },
   });
 
@@ -379,6 +387,7 @@ export default function RegisterForm({
       </div>
 
       {/* Submit */}
+      {showHierarchyControls ? <div className="grid gap-4 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-sm font-semibold text-[#0F172A]">Role<select {...register("role", { onChange: () => setValue("reportsToUserId", "") })} className={inputClass}><option value="employee">Employee</option><option value="department_manager">Department Manager</option></select></label><label className="flex flex-col gap-1.5 text-sm font-semibold text-[#0F172A]">Reports to<select {...register("reportsToUserId")} className={inputClass}><option value="">Unassigned</option>{reportingOptions.filter((option) => option.role === (watch("role") === "employee" ? "department_manager" : "manager")).map((option) => <option key={option.id} value={option.id}>{option.full_name}</option>)}</select></label></div> : null}
       <motion.button
         type="submit"
         disabled={isSubmitting}
