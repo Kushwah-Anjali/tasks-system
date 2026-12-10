@@ -82,6 +82,8 @@
 .app-table-scroll::-webkit-scrollbar-thumb { border: 2px solid #f1f5f9; border-radius: 999px; background: #94a3b8; }
 .app-table-scroll:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
 .app-table-scroll table { border-collapse: separate; border-spacing: 0; }
+.app-table-scroll.is-horizontally-scrollable tbody td, .app-table-scroll.is-horizontally-scrollable thead th { cursor: grab; }
+.app-table-scroll.is-horizontally-scrollable.is-panning tbody td, .app-table-scroll.is-horizontally-scrollable.is-panning thead th { cursor: grabbing; }
 .lead-cell-frame { height: 104px; min-height: 104px; }
 .lead-cell-content { box-sizing: border-box; width: 100%; padding: 3px 4px; color: #334155; font-size: .8125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .app-lead-table .app-table th { padding: .5rem; white-space: normal; background: #f8fafc; }

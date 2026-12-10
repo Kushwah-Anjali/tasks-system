@@ -1,29 +1,44 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
-const interactive = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menu"], [role="menuitem"], [contenteditable="true"], [tabindex]:not([role="region"])';
-const isInteractive = (target: EventTarget | null) => target instanceof Element && !!target.closest(interactive);
+const interactive = 'a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menu"], [role="menuitem"], [contenteditable="true"], [tabindex]:not([role="region"])';
+const isInteractive = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest(interactive);
+  // Keyboard-focusable/clickable rows are still valid drag surfaces.
+  return Boolean(control && control.tagName !== "TR");
+};
+const hasHorizontalOverflow = (container: HTMLElement) => container.scrollWidth > container.clientWidth + 1;
 
-/** Native touch/trackpad scrolling, with mouse-only panning on row content. */
+/** Native touch/trackpad scrolling with mouse drag-to-pan on non-interactive table areas. */
 export default function TableScroll({ children, label = "Table", className = "" }: { children: ReactNode; label?: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const suppressClick = useRef(false);
+  const suppressClickUntil = useRef(0);
 
   useEffect(() => {
     const container = ref.current;
     if (!container) return;
     let gesture: { id: number; x: number; y: number; left: number; top: number; mouse: boolean; dragged: boolean } | null = null;
+    const updateDraggableState = () => container.classList.toggle("is-horizontally-scrollable", hasHorizontalOverflow(container));
+    updateDraggableState();
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateDraggableState);
+    resizeObserver?.observe(container);
+    const table = container.querySelector("table");
+    if (table) resizeObserver?.observe(table);
+    window.addEventListener("resize", updateDraggableState);
     const finish = (event?: PointerEvent) => {
       if (!gesture || (event && event.pointerId !== gesture.id)) return;
       const id = gesture.id;
+      const dragged = gesture.dragged;
       gesture = null;
       container.classList.remove("is-panning");
       if (container.hasPointerCapture(id)) container.releasePointerCapture(id);
+      if (dragged) suppressClickUntil.current = Date.now() + 500;
     };
     const down = (event: PointerEvent) => {
-      suppressClick.current = false;
-      if (!event.isPrimary || event.button !== 0 || event.shiftKey || isInteractive(event.target) || !(event.target instanceof Element) || !event.target.closest("tbody tr")) return;
+      suppressClickUntil.current = 0;
+      if (!event.isPrimary || event.button !== 0 || event.shiftKey || isInteractive(event.target) || !(event.target instanceof Element) || !event.target.closest("table") || !hasHorizontalOverflow(container)) return;
       gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, left: container.scrollLeft, top: container.scrollTop, mouse: event.pointerType === "mouse", dragged: false };
     };
     const move = (event: PointerEvent) => {
@@ -32,7 +47,7 @@ export default function TableScroll({ children, label = "Table", className = "" 
       const dy = event.clientY - gesture.y;
       if (!gesture.dragged && Math.hypot(dx, dy) < 7) return;
       gesture.dragged = true;
-      suppressClick.current = true;
+      suppressClickUntil.current = Number.POSITIVE_INFINITY;
       if (!gesture.mouse) return; // The browser owns touch scrolling and momentum.
       if (!container.hasPointerCapture(event.pointerId)) container.setPointerCapture(event.pointerId);
       container.classList.add("is-panning");
@@ -64,6 +79,8 @@ export default function TableScroll({ children, label = "Table", className = "" 
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
       window.removeEventListener("blur", blur);
+      window.removeEventListener("resize", updateDraggableState);
+      resizeObserver?.disconnect();
       container.removeEventListener("lostpointercapture", finish);
       container.removeEventListener("wheel", wheel);
     };
@@ -71,8 +88,16 @@ export default function TableScroll({ children, label = "Table", className = "" 
 
   return <div ref={ref} className={`app-table-scroll ${className}`} role="region" aria-label={`${label}. Scroll in both directions; drag with a mouse to pan, or Shift-drag to select text.`} tabIndex={0}
     onClickCapture={(event) => {
-      if (suppressClick.current) {
-        suppressClick.current = false;
+      if (suppressClickUntil.current) {
+        const shouldSuppress = event.detail !== 0 && Date.now() <= suppressClickUntil.current;
+        suppressClickUntil.current = 0;
+        if (!shouldSuppress) return;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Element && target.closest("tbody tr") && !isInteractive(target) && window.getSelection()?.toString()) {
         event.preventDefault();
         event.stopPropagation();
       }
