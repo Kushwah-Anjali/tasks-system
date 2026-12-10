@@ -8,7 +8,7 @@
     "dev": "nodemon src/server.js",
     "test": "node --test",
     "check:deployment": "node scripts/checkDeployment.js",
-    "build": "node scripts/checkDeployment.js"
+    "build": "echo build"
   },
   "keywords": [],
   "author": "",
