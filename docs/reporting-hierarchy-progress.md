@@ -139,8 +139,11 @@ Implementation checkpoint before the later migration authorization: expense rule
 ### Step 2 implementation checkpoint (2026-12-08)
 
 - Added `backend/migrations/20261209_team_attendance_expenses.sql` and documented its prerequisites, DDL behavior, verification, and partial-application recovery in `backend/migrations/README.md`. Three independent team capabilities default to false; expense submissions, versions, events, and receipts use new tables only. Applied on 2026-12-08 to verified local `employee_management` only after backup; details are recorded below.
-- Added `backend/src/services/teamService.js`, `backend/src/controllers/teamController.js`, `backend/src/routes/teamRoutes.js`, and mounted `/api/team`. Team membership uses direct reporting links.
-- Added `backend/src/services/expenseService.js`, `backend/src/controllers/expenseController.js`, and `backend/src/routes/expenseRoutes.js`. This includes daily validation and duplicate-date protection; two-stage/direct-to-main routing; required return reasons; transaction locks; immutable pending claims; resubmission versions and event history; authorized reads of existing private receipts. New file uploads are disabled at the endpoint and forged attachment tokens are rejected before claim writes.
+- Added `backend/src/services/teamService.js`, `backend/src/controllers/teamController.js`, `backend/src/route
+
+s/teamRoutes.js`, and mounted `/api/team`. Team membership uses direct reporting links.
+- Added `backend/src/services/expenseService.js`, `backend/src/controllers/expenseController.js`, and `backend/src/routes/expenseRoutes.js`. This includes daily validation and duplicate-date protection; two-stage/direct-to-main routing; required return reasons; transaction locks; immutable pending claims; resubmission versions and event history; authorized reads of existing private receipts. New file uploa
+ds are disabled at the endpoint and forged attachment tokens are rejected before claim writes.
 - Updated auth loading for the three new permission flags. Added main-manager-only permission updates for Department Managers. Permitted Department Managers can create Employee accounts only, with `reports_to_user_id` forced to their own user ID.
 - Attendance viewer/marker middleware and every employee history/summary/export route now distinguish old global `can_manage_attendance` from the new direct-report team capability. Personal attendance history has a self route/page. Main-manager and employee-level legacy permission paths remain separate.
 - Added client pages/services for My Team, My Attendance, and My Expenses. New expenses show totals from fuel plus other amounts only. Department Managers see permission-gated team actions; main managers control permission flags in the existing employee detail modal.
@@ -440,5 +443,171 @@ No push or deployment was performed.
 - Source search found no user-facing `timezone unknown` suffix in `client/src` or `backend/src`. Interactive role-based browser checks were not available; employee, Department Manager, and manager navigation should still be manually clicked through locally.
 - No migrations, data changes, connection-setting changes, push, or deployment were performed.
 
+## Sales employee lead intake and duplicate review (2026-12-11)
+
+### Implemented behavior
+
+- Active, approved accounts whose stored role is `employee` and whose employee profile is in the Sales department can create leads. The backend checks the current account and department inside the transaction; Department Managers and non-Sales employees are rejected. Main managers retain create access.
+- Every new lead is created Pending and unassigned. The create payload rejects assignee and other unrecognized privileged fields. Main-manager-created leads get intake state `not_required`; Sales-created leads get `pending`. Existing Sales assignment actions remain the only assignment path.
+- Main managers have a separate `New Leads to Review` tab and complete-result count, apart from the existing employee-work `Needs review` queue. They may explicitly mark intake reviewed while leaving the lead unassigned, or assign the lead; a successful assignment marks pending intake reviewed in the same transaction. Opening details does not change intake state. Reviewer, time, and an `intake_reviewed` activity are saved.
+- Save-time duplicate protection still runs after locking `lead_mobile_mutex`. It compares both entered numbers with both stored numbers using existing normalization, includes existing lifecycle statuses, deduplicates matches by lead ID, and excludes permanently deleted records as before. Sales users receive only the lead reference, customer name, current status, and submitted matched number; managers may open their existing authorized detail page. No phone search endpoint was added.
+- The employee workspace has Create Lead and Created by Me alongside current assignments and history. Its owner-scoped API rechecks active, approved Sales eligibility and returns only the creator's submitted fields plus independent intake/assignment/lifecycle statuses. Existing assignment detail permissions are unchanged. The shared create dialog has no assignment selector; employee creation omits manager scheduling options.
+- Create retries with the same idempotency key return the persisted lead before duplicate scanning. Manager notifications are sent after commit and notification failures are logged without turning a saved lead into a reported create failure.
+
+### Schema prerequisite and order
+
+- New additive migration: `backend/migrations/20261211_sales_lead_intake_review.sql`. It adds `intake_review_status` (default `not_required`), nullable reviewer and review timestamp, the queue index, and reviewer foreign key. Existing rows remain outside the intake queue.
+- The migration was executed and verified only in a generated disposable loopback schema by `backend/test/leadIntakeMigration.integration.test.js`; the test confirmed old rows default to `not_required`, checked columns/index/FK, then dropped only its generated schema. It was not applied to the configured application database or production.
+- For a future release, verify and back up the intended target, apply this migration once, verify its three columns, queue index, and reviewer foreign key, then deploy the compatible backend followed by the frontend. Backend code now requires these columns. No push or deployment occurred.
+
+### Changed files
+
+- Backend: `backend/migrations/20261211_sales_lead_intake_review.sql`, `backend/migrations/README.md`, `backend/src/services/leadPolicy.js`, `backend/src/services/leadService.js`, `backend/src/controllers/leadController.js`, `backend/src/controllers/exportController.js`, `backend/src/routes/leadRoutes.js`, `backend/test/leadScheduling.test.js`, `backend/test/leadServiceAuthorization.test.js`, and new `backend/test/leadIntakeMigration.integration.test.js`.
+- Frontend: `client/src/pages/Leads.tsx`, `client/src/pages/EmployeeLeads.tsx`, `client/src/pages/LeadDetails.tsx`, `client/src/services/leadService.ts`, and `client/src/types/lead.ts`.
+
+### Verification and remaining acceptance
+
+- Backend full suite: **142 passed, 0 failed, 7 skipped**. Six skips are pre-existing opt-in database tests (`customerMobileGuard.integration.test.js`, `departmentReporting.integration.test.js`, `leadScheduling.integration.test.js`, `leadsDatabase.integration.test.js`, `localSalesApplication.integration.test.js`, `teamExpenses.integration.test.js`); they were not pointed at the configured business database. The seventh is the new migration integration test, which was run separately with its opt-in flag and **passed** against its isolated disposable schema.
+- Targeted lead service tests: **39 passed**, including role and Sales eligibility, forged assignee rejection, cross-field normalized duplicate aggregation, safe Sales summaries, idempotent create retry, explicit mark-reviewed, and assignment-triggered review audit.
+- Client tests: **17 passed**. Frontend TypeScript and production build passed. The build retains the existing large-chunk advisory (~1.28 MB minified). Targeted ESLint reports **0 errors** and two existing TanStack React Compiler compatibility warnings at `useReactTable()` in Leads and EmployeeLeads.
+- Signed-in browser interaction checks were unavailable, so the Create Lead dialog, duplicate dialog, tab navigation, direct API denial cases, and live notification delivery still need hosted/test-account acceptance after the schema prerequisite is deliberately installed. No production database was connected, migrated, or modified.
 
 
+
+
+## Local Sales lead intake recovery (2026-12-11)
+
+### Cause and local schema repair
+
+- The configured local backend database was verified as `employee_management` on `DESKTOP-RG6D58M` with `@@read_only = 0`; no production host was used. The Leads runtime query requires `leads.intake_reviewed_by_user_id` (and its reviewer join), which was missing. A no-row local probe captured MySQL error `ER_BAD_FIELD_ERROR` (1054): `Unknown column 'intake_reviewed_by_user_id' in 'field list'`. The query returned no lead/customer records.
+- Before the migration, all three intake columns, `idx_leads_intake_review`, and `fk_leads_intake_reviewer` were absent. The schema was cleanly unapplied, not partially applied. The existing three Leads rows were preserved.
+- Fresh full backup: `C:\Users\Win 11\Desktop\tasks-system\backups\employee_management_before_sales_lead_intake_20261211T123529Z.sql` (73,564 bytes; SHA-256 `985997bf03ce76e62404bfc81022b496a49138f6f4055acc8f5a2c558e95a003`). It was restored into a disposable isolated local schema; all 26 base-table row counts and the original Leads snapshot hash matched. The disposable restore schema was dropped after verification.
+- Authorized migration `backend/migrations/20261211_sales_lead_intake_review.sql` was applied exactly once to the verified local `employee_management` database only. Postflight confirmed the three expected columns, queue index, reviewer foreign key, and all three prior Leads rows unchanged (pre/post snapshot hash `cbb9a3280955ae7fc65552a1f839133f4f258b70715521366e1c149899f2da0e`). Existing rows have `not_required` intake state. No other migration was run.
+- An initial HTTP test clone used a different default collation and produced a clone-only collation error. Inspection showed the configured database uses `utf8mb4_0900_ai_ci`; the corrected clone used that exact collation and the create flow passed. No Sales lead was created in the configured database during verification.
+
+### Verification
+
+- Authenticated HTTP checks ran against a fresh restore of the verified local backup, with the intake migration applied only to the disposable clone, synthetic leads, and temporary hashed sessions. The clone was dropped afterward.
+- Passed: existing three Leads loaded through `GET /api/leads`; Sales creation returned Pending/pending and remained unassigned; Created by Me returned the Sales user's new lead; duplicate phone creation returned HTTP 409 with a safe match summary; the manager review queue contained the pending lead; Sales review was denied with HTTP 403; manager review changed only intake state and left the lead Pending/unassigned; manager assignment created one active Sales assignment, changed status to Follow-up, and marked intake reviewed. Original lead records in the clone matched the pre-test snapshot; the post-test manager list counted the three originals and two synthetic leads.
+- HTTP/browser verification against the already-running port 5000 process was not available with a signed-in browser session. The isolated authenticated API process exercised the current backend against the restored local data and correct local schema/collation. Genuine customer records were not output.
+- Hardened `backend/src/controllers/leadController.js`: unexpected 5xx errors now return `INTERNAL_ERROR` to browsers; the MySQL code/message remain server-side. The response never includes raw SQL text.
+- Error-response regression check: an authenticated request against a pre-migration disposable clone returned HTTP 500 with only `INTERNAL_ERROR`; no MySQL code, missing-column name, or SQL detail appeared in the response.
+- A later read-only aggregate observed four Leads in the configured local database, one more than the backup snapshot; that extra post-backup row did not match the synthetic verification names. The three backup Leads were compared by ID across all pre-migration columns and their content hash matched exactly. All create/review/assignment HTTP tests ran against disposable clones, not the configured database.
+- No production connection, production change, push, or deployment occurred. The prior release note above stating the migration was not applied to the configured app database is superseded by this local-only recovery record; it remains true that no production database was migrated.
+
+## Live task timestamp investigation (2026-12-11, read-only)
+
+### Current-checkout identity and navigation trace
+
+- The manager create flow is `POST /api/tasks` → controller response `{ task }` → client `createTask()` returns the normalized task, including `id`. `CreateTaskModal` currently ignores that return value, runs `onCreated()` to refresh the current list, then closes. It does not navigate to the returned ID. `TaskTable` navigation uses the selected list row's `row.original.id` to open `/tasks/{id}`.
+- `TaskDetails` reads the route parameter and requests `GET /api/tasks/{id}`. It associates loaded state with that route ID and ignores late responses after cleanup, so its current code avoids displaying an old in-flight task response after navigation to another ID. It does not check `response.task.id` against the requested ID in the UI; the backend detail query filters by the requested ID.
+- Therefore `/tasks/78` means the page requested task 78. Current code does not prove that task 78 is the task just created. The create response ID is not used for navigation. Since 78 appeared in earlier screenshots, opening an older row is a supported hypothesis, but it remains unconfirmed until the POST response ID is compared with the detail URL and response ID. No production task records were inspected.
+- The current API client uses `VITE_API_BASE_URL` or defaults to same-origin `/api`. `client/.env` contains `VITE_API_URL`, which current code does not read. Vite local development proxies `/api` to `http://localhost:5000`; `client/vercel.json` rewrites `/api/:path*` to `https://api.solezz.in/api/:path*`. This describes the checkout only. Vercel's built environment and the deployed rewrite/backend release were not accessible for verification.
+
+### Current-checkout timestamp path
+
+- Task creation writes `tasks.created_at_utc` and `tasks.updated_at_utc` with `UTC_TIMESTAMP(3)`. It stores `assigned_date` using `businessDateISO()`; that is a business date, not a timestamp. The create response reads the new row and serializes its UTC companion.
+- The initial assignment event is written through `recordTaskEvent()`, which sets `task_events.created_at_utc = UTC_TIMESTAMP(3)`. Other task events use the same writer. The database's original `task_events.created_at` remains a separate timestamp value.
+- Task details select both `task_events.created_at` and `created_at_utc`. When the companion is non-NULL, `serializeTaskDateTimes()` replaces `created_at` with a `...Z` ISO value and removes the companion field. The timeline API then returns that serialized value as `timeline[].created_at`. The client does not reinterpret it in the service layer.
+- `formatBusinessTimestamp()` converts explicit UTC/offset ISO timestamps through `Date` and formats them in `Asia/Kolkata` once. For a zone-less legacy timestamp, it preserves the literal date/time fields as a wall-clock value; it does not infer UTC, convert it, or show a timezone-unknown label. If the companion is NULL, the current backend serializer retains this legacy path. A displayed 1:35 PM could therefore be an unconverted legacy wall-clock value, but production response data is required to establish that.
+- Read-only metadata inspection of the configured local `employee_management` database on `DESKTOP-RG6D58M` found the UTC companions on `tasks`, `task_events`, `task_handoffs`, and `task_submission_rounds`. It also found that the local `tasks` table has no legacy `created_at` column; it has `assigned_date` and `created_at_utc`. This is local schema evidence only. No task rows were read and no migration was run during this investigation. The earlier migration note saying the UTC-companion migration was prepared but not run is stale for the current local schema; schema presence alone does not prove migration provenance.
+
+### Production evidence and current assessment
+
+- Production is not connected or verified. A read-only public request to `https://tasks.solezz.in/tasks/78` was inaccessible through the available web tool. No signed-in browser/DevTools session, Vercel deployment metadata, backend release identifier, or authorized production database connection is available here. No production settings, data, files, or services were changed.
+- **Confirmed in the checkout:** the create dialog does not navigate to the returned new ID; the detail page follows its URL ID; current backend writers and serializer use UTC companions; explicit UTC is converted once in the current frontend; legacy zone-less strings retain their clock fields.
+- **Not confirmed in production:** whether the create response ID was 78; whether the current frontend/backend bundles are deployed; whether production has the companion columns; whether the affected event's companion is NULL or populated; which exact timestamp string was returned; or which value the screenshot rendered.
+- **Leading hypothesis:** the user opened task 78 from the refreshed list even though it was not the newly created task. This becomes confirmed if the create response `task.id` differs from 78. If those IDs match, next distinguish stale deployed code/schema from a NULL companion or serialization/conversion mismatch using the evidence below. Do not change timestamps based on the screenshot alone.
+
+### Minimal read-only evidence request
+
+In browser DevTools, use Network → Fetch/XHR, enable Preserve log before creating another task only if the original response is no longer available, then:
+
+1. Inspect only the `POST /api/tasks` response and note `task.id` (and `task.created_at` if present). Do not copy the request payload or headers.
+2. Inspect the details request for the viewed page: its full request URL and the response `task.id`. For a manager this should be `GET /api/tasks/{id}`; employee details use `/api/tasks/my/{id}/details`.
+3. From that response, note only the matching `timeline` event's `event_type` and `created_at`; include `task.assigned_date` and `task.created_at` only if present. Do not share task title, description, employee/customer values, cookies, tokens, or a HAR.
+4. In Response Headers, record only any existing release/version header (for example `x-release`, `x-app-version`, `x-vercel-id`) and the hashed frontend JS asset filename. If there is no release header, say “none present.” A Vercel deployment ID/commit may be read from its dashboard if already authorized; do not change deployment settings.
+
+After the task ID is verified, and only through a confirmed read-only SQL route to the backend's actual database, first check column presence:
+
+```sql
+SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND ((TABLE_NAME = 'tasks' AND COLUMN_NAME IN ('assigned_date', 'created_at', 'created_at_utc'))
+    OR (TABLE_NAME = 'task_events' AND COLUMN_NAME IN ('id', 'task_id', 'event_type', 'created_at', 'created_at_utc')))
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+```
+
+Only if the metadata confirms them, run these minimal read-only reads with the verified numeric task ID substituted:
+
+```sql
+SELECT id, assigned_date, created_at_utc
+FROM tasks
+WHERE id = <verified_task_id>;
+
+SELECT id, event_type, created_at, created_at_utc
+FROM task_events
+WHERE task_id = <verified_task_id>
+  AND event_type = 'assigned'
+ORDER BY id;
+```
+
+These queries intentionally omit titles, descriptions, actor names, and customer/employee data. No production SQL path is assumed; cPanel/phpMyAdmin access does not establish that it reaches the Node application's database.
+
+### Fix decision
+
+No timezone code change is made. If the POST ID differs from the detail URL, fix the create flow to use/navigate to its returned ID (or clearly identify the task in the refreshed list). If IDs match and production lacks companion columns, the release is on an incompatible schema/backend pair; establish backup and a separately authorized migration/deployment plan before any change. If the companion exists but is NULL for this post-deployment assignment event, inspect the deployed event writer and release identity. If the API returns the correct `Z` value but the browser display differs, compare the loaded frontend bundle and conversion path. Legacy NULL values remain ambiguous and must not be relabeled as UTC or shifted without original evidence.
+
+## Lead creation and creation-activity timestamp investigation (2026-12-11, read-only)
+
+### Separate timestamp paths in the current checkout
+
+**Lead header / `leads.created_at`:**
+
+- `createLead()` captures a JavaScript `Date`, formats its calendar and clock fields with `Intl.DateTimeFormat(..., { timeZone: 'Asia/Kolkata' })`, and explicitly inserts the resulting zone-less string into `leads.created_at`. This is an intentional Kolkata wall-clock value, not UTC and not an offset-bearing JavaScript ISO string with its suffix removed. `lead_date` is separately written as a date-only Kolkata business date.
+- The detail query selects `l.*`; `mapLead()` returns `createdAt: row.created_at` unchanged. There is no Lead timestamp serializer or UTC companion in this path.
+- In the frontend, the header passes `lead.createdAt` to `timestampKolkataDate()`. That helper deliberately returns an empty string for a zone-less date/time, and `formatLeadDate()` renders the empty value as “Not recorded.” This explains the header symptom for a zone-less API field even when the database contains a valid timestamp.
+
+**Creation activity / `lead_activities.created_at`:**
+
+- Both the shared `addActivity()` writer and the direct creation-event insert omit `created_at`. The migration defines `lead_activities.created_at` as `DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`; MySQL supplies it using the insertion session's time zone. A `DATETIME` stores no zone or offset.
+- The detail query selects `a.*`. `presentActivity()` maps `created_at` directly to API `createdAt`; no conversion, alias, or UTC companion is used.
+- `formatLeadTimestamp()` detects a zone-less value and displays its literal date/time fields. It does not convert it. Thus an event inserted as `2026-12-11 13:10:...` under a UTC MySQL session is shown as 1:10 PM, not 6:40 PM IST. The exact 5-hour-30-minute difference is consistent with that mechanism. The earlier production diagnostic showing Node UTC / MySQL session offset 0 supports this explanation, but does not prove the session setting at this event's insertion time or prove the production backend version.
+
+### Lead age behavior
+
+- Current backend `leadAgeDays()` parses the calendar prefix of a valid zone-less `created_at` as its date, computes the difference to today's Kolkata date (or completion date), and clamps negative results to zero. For a valid 11 Dec creation date and 11 Dec Kolkata “today,” `0` is a real same-calendar-day result even if the clock interpretation of a separate activity event is wrong.
+- If `created_at` is NULL or invalid, the backend returns `ageDays: null`. `formatLeadAge()` then falls back to `leadElapsedAgeDays()`: a zone-less `createdAt` is rejected by `timestampKolkataDate()`, so the fallback start can be `leadDate`. That can also produce `0` when the date-only business field is 11 Dec. Therefore the screenshot's “0 days” alone cannot distinguish the backend creation-date calculation from the frontend fallback.
+
+### Schema and production boundary
+
+- Read-only metadata inspection of the configured local `employee_management` database on `DESKTOP-RG6D58M` found `leads.created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`, `lead_activities.created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`, and `leads.lead_date DATE NOT NULL`. No Lead UTC companion columns were present in the inspected Lead creation/activity schema. These facts describe the local database only.
+- The `20261123_manager_leads.sql` definitions match those local types/defaults. No Lead UTC-companion migration exists in this checkout. No production schema or Lead row was queried, and no production state was changed.
+- A read-only request to `https://tasks.solezz.in/leads/241` was inaccessible via the available web tool. No authenticated production browser/API or confirmed production SQL route was available. Current source and local metadata must not be treated as proof of the deployed implementation/schema.
+
+### Confirmed versus unverified
+
+- **Confirmed in the checkout:** the header rejects zone-less `createdAt`; the activity writer relies on MySQL's session-local default; the activity API passes the raw timestamp through; the formatter displays zone-less activity clock fields literally; the backend age calculation uses `leads.created_at` when valid and the frontend has a `leadDate` fallback when age is absent.
+- **Supported by the screenshot and prior diagnostics, not proven for the affected production row:** activity time was stored as a UTC wall-clock value and then displayed as local wall time. The 5h30 gap matches exactly.
+- **Unverified in production:** actual detail-response `createdAt`; actual `created` activity `createdAt`; whether the activity was stored under a UTC session; whether API fields are from the current backend; deployed frontend formatter/release; and whether `ageDays` was numeric or the frontend calculated it from its fallback.
+
+### Minimal evidence needed from production
+
+If authenticated production access becomes available, inspect the detail request for `/api/leads/241` in DevTools Network and copy only:
+
+```text
+lead.id
+lead.createdAt
+activities[] entries where type = "created": { type, createdAt }
+```
+
+Do not copy customer/employee values, request or response headers, cookies, tokens, payloads, or the full response. These values will establish whether the API is returning zone-less values or explicit offsets; they still will not establish the original timezone of a historical zone-less value by themselves.
+
+### Smallest fix proposal (not implemented)
+
+- **Activity clock, forward writes:** make both the direct Lead-created event insert and the shared activity writer store a timestamp with an explicit, stable convention instead of relying on the connection's `CURRENT_TIMESTAMP` default. The smallest no-schema option is to pass a Kolkata-formatted wall-clock value, matching the existing `leads.created_at` contract and current zone-less formatter. A stronger instant-based option is a nullable `lead_activities.created_at_utc` companion written with `UTC_TIMESTAMP(3)` and serialized as ISO UTC; that requires an additive migration before deploying the writer/reader. Either option leaves historical timestamps untouched; old rows remain ambiguous without source evidence.
+- **Header date:** for a row confirmed to have been written by the current Kolkata-wall-clock Lead writer, display its recorded calendar-date component instead of sending the zone-less value through the timestamp-to-IST converter. Do not apply that interpretation indiscriminately to historical or unknown-version rows. A nullable `leads.created_at_utc` companion is the unambiguous forward option if deployed writers or legacy rows cannot be distinguished; it also requires an additive migration and must leave old companions NULL rather than infer their timezone.
+- **Age:** no change is justified from the screenshot. First distinguish a numeric backend `ageDays` based on a valid `createdAt` from the client fallback. The displayed zero is plausible for either path on the same business date.
+
+No code, migration, timestamp, date-only field, Task behavior, production setting, or production record was changed in this investigation.

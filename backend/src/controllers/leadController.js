@@ -16,8 +16,11 @@ const sendError = (res, error) => {
   }
   return res.status(status).json({
     message: mobileGuardIncomplete ? CUSTOMER_MOBILE_GUARD_MESSAGE : status >= 500 ? "Unable to process the lead request." : error.message,
-    code: error?.code || (status >= 500 ? "INTERNAL_ERROR" : undefined),
+    // Database/client error codes stay in server logs; do not expose MySQL
+    // diagnostics to browsers.
+    code: status >= 500 ? "INTERNAL_ERROR" : error?.code,
     ...(status < 500 && error?.field ? { field: error.field } : {}),
+    ...(status < 500 && error?.matches ? { matches: error.matches } : {}),
   });
 };
 
@@ -32,6 +35,7 @@ const requestKey = (req) => policy.validateRequestKey(req.get("Idempotency-Key")
 const list = wrap((req) => leadService.listLeads(req.query, req.user.id));
 const mine = wrap((req) => leadService.listMyLeads(req.user, req.query));
 const mineHistory = wrap((req) => leadService.listMyAssignmentHistory(req.user, req.query));
+const mineCreated = wrap((req) => leadService.listMyCreatedLeads(req.user, req.query));
 const mineHistoryDetail = wrap((req) => leadService.getMyAssignmentHistory(req.params.id, req.params.assignmentId, req.user));
 const details = wrap((req) => leadService.getLead(req.params.id, req.user, req.query.assignmentId ?? null));
 const salesAssignees = wrap(() => leadService.getSalesAssignees().then((employees) => ({ employees })));
@@ -41,6 +45,7 @@ const executionAssignees = wrap(() => leadService.getExecutionAssignees().then((
 const create = wrap((req) => leadService.createLead(req.body, req.user, requestKey(req)), 201);
 const businessDetails = wrap((req) => leadService.updateBusinessDetails(req.params.id, req.body, req.user, requestKey(req)));
 const salesAssignment = wrap((req) => leadService.assignSalesLead(req.params.id, req.body, req.user, requestKey(req)));
+const intakeReview = wrap((req) => leadService.markIntakeReviewed(req.params.id, req.user, requestKey(req)));
 const execution = wrap((req) => leadService.assignExecution(req.params.id, req.body, req.user, requestKey(req)));
 const assignmentReview = wrap((req) => leadService.reviewExecutionAssignment(req.params.id, req.params.assignmentId, req.body, req.user, requestKey(req)));
 const complete = wrap((req) => leadService.completeLead(req.params.id, req.body, req.user, requestKey(req)));
@@ -60,7 +65,7 @@ const scheduleCancel = wrap((req) => leadService.cancelSalesFollowup(req.params.
 const scheduleAcknowledge = wrap((req) => leadService.acknowledgeSalesFollowupEvent(req.params.id, req.params.eventId, req.user, requestKey(req)));
 
 module.exports = {
-  list, mine, mineHistory, mineHistoryDetail, details, assignees, salesAssignees, sourceMembers, executionAssignees,
-  create, businessDetails, salesAssignment, execution, assignmentReview, complete, remove, employeeSubmission, employeeProgressRemark, scheduleMethod, employeeUpdateReview, managerStatus, returnFinalToSales,
+  list, mine, mineHistory, mineCreated, mineHistoryDetail, details, assignees, salesAssignees, sourceMembers, executionAssignees,
+  create, businessDetails, salesAssignment, intakeReview, execution, assignmentReview, complete, remove, employeeSubmission, employeeProgressRemark, scheduleMethod, employeeUpdateReview, managerStatus, returnFinalToSales,
   scheduleList, leadSchedules, scheduleCreate, scheduleChange, scheduleComplete, scheduleCancel, scheduleAcknowledge,
 };

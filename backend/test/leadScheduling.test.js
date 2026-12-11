@@ -7,14 +7,16 @@ const servicePath = require.resolve("../src/services/leadService");
 const manager = { id: 1, role: "manager", full_name: "Manager" };
 const input = { customerName: "Customer", phone: "9876543210", address: "Address", leadType: "Residential", initialRemark: "Keep Follow-up in this user text." };
 
-function fixture({ assigned = false, failSchedule = false, duplicate = false, legacy = null, pending = [], sourceMember = null, guardInstalled = 4, guardObjectsReady = true, mutexPresent = true } = {}) {
+function fixture({ assigned = false, failSchedule = false, duplicate = false, duplicateRows = null, legacy = null, pending = [], sourceMember = null, guardInstalled = 4, guardObjectsReady = true, mutexPresent = true, salesEligible = false, intakeStatus = "not_required" } = {}) {
   const calls = [];
   let committed = false; let rolledBack = false;
-  const row = { id: 25, status: assigned ? "Follow-up" : "Pending", lead_date: input.leadDate, created_by_user_id: 1, creator_name: "Manager", next_follow_up_date: legacy, effective_next_follow_up_date: null, assigned_to_user_id: assigned ? 2 : null };
+  const row = { id: 25, status: assigned ? "Follow-up" : "Pending", intake_review_status: intakeStatus, lead_date: input.leadDate, created_by_user_id: 1, creator_name: "Manager", next_follow_up_date: legacy, effective_next_follow_up_date: null, assigned_to_user_id: assigned ? 2 : null };
   const query = async (sql, params = []) => {
     calls.push({ sql, params });
-    if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]]; if (sql.includes("SELECT id, customer_phone, customer_alternate_phone FROM leads")) return [[]]; if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: guardInstalled, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: guardObjectsReady ? 1 : 0, registry_columns: 2, normalizer_ready: 1 }]];
+    if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]]; if (sql.includes("SELECT id, customer_name, status, customer_phone, customer_alternate_phone FROM leads")) return [duplicateRows || []]; if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: guardInstalled, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: guardObjectsReady ? 1 : 0, registry_columns: 2, normalizer_ready: 1 }]];
     if (sql.includes("FROM lead_mobile_mutex")) return [mutexPresent ? [{ id: 1 }] : []];
+    if (sql.startsWith("UPDATE leads SET intake_review_status = 'reviewed'")) { row.intake_review_status = "reviewed"; return [{ affectedRows: 1 }]; }
+    if (sql.includes("u.role = 'employee' AND u.status = 'approved' AND u.is_active = 1")) return [salesEligible ? [{ id: 4 }] : []];
     if (sql.includes("FROM leads WHERE created_by_user_id")) return [duplicate ? [{ id: 25 }] : []];
     if (sql.includes("SELECT id, name FROM departments")) return [[{ id: 3, name: "Sales" }]];
     if (sql.includes("WHERE u.id = ? AND u.role IN ('employee', 'department_manager')")) return [[{ id: 2, full_name: "Sales", department_id: 3 }]];
@@ -49,12 +51,61 @@ test("unassigned creation without first contact uses backend date and inserts no
   assert.equal(f.committed(), true);
 });
 
-test("assigned creation without first contact inserts the assignment atomically", async () => {
-  const f = fixture({ assigned: true });
-  const lead = await f.service.createLead({ ...input, assignedToId: 2 }, manager, "create_assigned_123");
-  assert.equal(lead.status, "Follow-up");
-  assert.equal(f.calls.some((c) => c.sql.startsWith("INSERT INTO lead_sales_followups")), false);
-  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO lead_assignments")).length, 1);
+test("creation rejects a forged assignment and always leaves new leads unassigned", async () => {
+  const f = fixture();
+  for (const field of ["assignedToId", "createdByUserId", "intakeReviewStatus", "intakeReviewedByUserId", "status"]) {
+    await assert.rejects(f.service.createLead({ ...input, [field]: field === "status" ? "Working" : 2 }, manager, "create_assigned_123"), { code: "LEAD_INVALID" });
+  }
+  const lead = await f.service.createLead(input, manager, "create_unassigned_123");
+  assert.equal(lead.status, "Pending");
+  assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO lead_assignments")), false);
+  assert.equal(f.committed(), true);
+});
+
+test("active approved Sales employees create pending unassigned intake while other employee roles fail", async () => {
+  const f = fixture({ salesEligible: true });
+  await f.service.createLead(input, { id: 4, role: "employee" }, "sales_create_123");
+  const insert = f.calls.find((call) => call.sql.startsWith("INSERT INTO leads"));
+  assert.equal(insert.params[20], 4, "creator attribution comes from the session");
+  assert.equal(insert.params[21], null, "employee creation cannot assign a lead");
+  assert.equal(insert.params.at(-1), "pending");
+  assert.ok(f.calls.some((call) => call.sql.includes("LOWER(TRIM(d.name)) = 'sales'") && call.sql.includes("u.is_active = 1")));
+  const denied = fixture();
+  await assert.rejects(denied.service.createLead(input, { id: 4, role: "employee" }, "non_sales_123"), { code: "FORBIDDEN" });
+  await assert.rejects(denied.service.createLead(input, { id: 4, role: "department_manager" }, "dept_mgr_123"), { code: "FORBIDDEN" });
+});
+
+test("duplicate matching checks both submitted numbers against both stored fields and returns deduplicated summaries", async () => {
+  const duplicateRows = [
+    { id: 7, customer_name: "First", status: "Working", customer_phone: "+91 9876543210", customer_alternate_phone: "9123456789" },
+    { id: 8, customer_name: "Second", status: "Completed", customer_phone: "9123456789", customer_alternate_phone: null },
+  ];
+  const f = fixture({ duplicateRows });
+  await assert.rejects(f.service.createLead({ ...input, alternatePhone: "9123456789" }, manager, "duplicate_match_123"), (error) => {
+    assert.equal(error.code, "CUSTOMER_MOBILE_DUPLICATE");
+    assert.equal(error.matches.length, 2);
+    assert.deepEqual(error.matches[0].matchedNumbers.map((item) => item.field), ["phone", "alternatePhone"]);
+    assert.equal(error.matches[1].status, "Completed");
+    return true;
+  });
+  const sales = fixture({ duplicateRows, salesEligible: true });
+  await assert.rejects(sales.service.createLead({ ...input, alternatePhone: "9123456789" }, { id: 4, role: "employee" }, "duplicate_sales_123"), (error) => {
+    assert.deepEqual(Object.keys(error.matches[0]).sort(), ["customerName", "leadId", "leadReference", "matchedNumbers", "status"]);
+    return true;
+  });
+});
+
+test("marking intake reviewed leaves a lead unassigned and writes the intake audit event", async () => {
+  const f = fixture({ intakeStatus: "pending" });
+  await f.service.markIntakeReviewed(25, manager, "mark_reviewed_123");
+  const update = f.calls.find((call) => call.sql.startsWith("UPDATE leads SET intake_review_status"));
+  assert.ok(update, JSON.stringify(f.calls.map((call) => call.sql)));
+  assert.deepEqual(update.params, [1, 25]);
+  const event = f.calls.find((call) => call.params[2] === "intake_reviewed");
+  assert.equal(event.params[1], 1);
+  assert.equal(f.calls.some((call) => call.sql.startsWith("INSERT INTO lead_assignments")), false);
+  await f.service.markIntakeReviewed(25, { id: 2, role: "manager" }, "mark_reviewed_again_123");
+  assert.equal(f.calls.filter((call) => call.params[2] === "intake_reviewed").length, 1, "repeated concurrent-style decisions do not append another review event");
   assert.equal(f.committed(), true);
 });
 
@@ -69,30 +120,31 @@ test("Team Member source attribution does not assign the lead or alter its statu
   assert.equal(lead.status, "Pending");
 });
 
-for (const assigned of [false, true]) test(`manager creates a date-only contact schedule that is ${assigned ? "assignment" : "manager"} owned`, async () => {
-  const f = fixture({ assigned });
-  const lead = await f.service.createLead({ ...input, assignedToId: assigned ? 2 : null, firstContact: { date: "2099-01-02", note: "Initial contact" } }, manager, "create_contact_123");
+test("manager creates a date-only contact schedule without assigning the new lead", async () => {
+  const f = fixture();
+  const lead = await f.service.createLead({ ...input, firstContact: { date: "2099-01-02", note: "Initial contact" } }, manager, "create_contact_123");
   const schedule = f.calls.find((c) => c.sql.startsWith("INSERT INTO lead_sales_followups"));
-  assert.deepEqual(schedule.params, [25, assigned ? 7 : null, null, "2099-01-02", null, "Initial contact", 1, 1]);
-  assert.equal(lead.status, assigned ? "Follow-up" : "Pending", "scheduling does not create another lifecycle stage");
-  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO lead_assignments")).length, assigned ? 1 : 0);
+  assert.deepEqual(schedule.params, [25, null, null, "2099-01-02", null, "Initial contact", 1, 1]);
+  assert.equal(lead.status, "Pending", "scheduling does not create another lifecycle stage");
+  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO lead_assignments")).length, 0);
   const event = f.calls.find((c) => c.sql.includes("INSERT INTO lead_sales_followup_events"));
   assert.equal(event.params[1], 25);
   assert.equal(event.params[14], 1, "manager schedule events are acknowledged without work-review changes");
-  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO notifications")).length, assigned ? 2 : 0);
+  assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO notifications")).length, 0);
   assert.equal(f.committed(), true);
 });
 
 test("a failed initial schedule rolls back the lead and optional assignment", async () => {
-  const f = fixture({ assigned: true, failSchedule: true });
-  await assert.rejects(f.service.createLead({ ...input, assignedToId: 2, firstContact: { date: "2099-01-02" } }, manager, "create_fail_123"), /Schedule storage failed/);
+  const f = fixture({ failSchedule: true });
+  await assert.rejects(f.service.createLead({ ...input, firstContact: { date: "2099-01-02" } }, manager, "create_fail_123"), /Schedule storage failed/);
   assert.equal(f.rolledBack(), true);
   assert.equal(f.committed(), false);
 });
 
-test("repeating a creation key rejects before writing a lead or appointment", async () => {
+test("repeating a creation key returns the persisted lead without writing again", async () => {
   const f = fixture({ duplicate: true });
-  await assert.rejects(f.service.createLead({ ...input, firstContact: { date: "2099-01-02" } }, manager, "create_duplicate_123"), { code: "DUPLICATE_REQUEST" });
+  const lead = await f.service.createLead({ ...input, firstContact: { date: "2099-01-02" } }, manager, "create_duplicate_123");
+  assert.equal(lead.id, "25");
   assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO")), false);
 });
 
@@ -107,12 +159,15 @@ test("initial contact validation uses Kolkata rules and rejects manager-selected
 });
 
 test("a later Sales assignment transfers the same pending schedule rather than inserting one", async () => {
-  const f = fixture({ pending: [{ id: 8, assignment_id: null, action: "visit", scheduled_date: "2099-01-02", scheduled_time: null, note: "Keep me" }] });
+  const f = fixture({ intakeStatus: "pending", pending: [{ id: 8, assignment_id: null, action: "visit", scheduled_date: "2099-01-02", scheduled_time: null, note: "Keep me" }] });
   await f.service.assignSalesLead(25, { assigneeId: 2, scheduleDisposition: "transfer" }, manager, "transfer_schedule_123");
   assert.deepEqual(f.calls.find((c) => c.sql.startsWith("UPDATE lead_sales_followups SET assignment_id")).params, [7, 1, 8]);
   assert.equal(f.calls.some((c) => c.sql.startsWith("INSERT INTO lead_sales_followups")), false);
   assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO lead_sales_followup_events")), true);
   assert.equal(f.calls.some((c) => c.sql.includes("INSERT INTO notifications")), true);
+  const intakeAssignment = f.calls.find((c) => c.sql.includes("intake_reviewed_by_user_id"));
+  assert.ok(intakeAssignment, "the assignment transaction marks pending intake reviewed");
+  assert.ok(f.calls.some((c) => c.params[2] === "intake_reviewed"), "the assignment transaction appends a review audit event");
 });
 
 test("Tomorrow has its own bucket and is included in Upcoming; All schedules is pending-only", async () => {
@@ -146,7 +201,7 @@ test("status and legacy action labels change presentation without changing contr
   assert.equal(leadStatusLabel("Follow-up"), "In Sales");
   assert.equal(contactActionLabel("follow-up"), "Customer contact");
   assert.equal(leadStatusLabel("Follow-up with customer"), "Follow-up with customer");
-  assert.deepEqual(policy.LEAD_VIEWS.map(leadStatusLabel), ["All", "Unassigned", "In Sales", "On Hold", "Final", "Working", "Completed", "Cancelled"]);
+  assert.deepEqual(policy.LEAD_VIEWS.map(leadStatusLabel), ["All", "New Leads to Review", "Unassigned", "In Sales", "On Hold", "Final", "Working", "Completed", "Cancelled"]);
   assert.equal(policy.LEAD_STATUSES.includes("Follow-up"), true);
 });
 

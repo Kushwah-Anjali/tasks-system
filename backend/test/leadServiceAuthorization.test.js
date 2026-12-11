@@ -9,7 +9,7 @@ const loadServiceWithDb = (query) => {
   let rolledBack = false;
   const connection = {
     async beginTransaction() {}, async commit() {}, async rollback() { rolledBack = true; }, release() {},
-    async query(sql, params) { if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]]; if (sql.includes("SELECT id, customer_phone, customer_alternate_phone FROM leads")) return [[]]; if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: 4, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: 1, registry_columns: 2, normalizer_ready: 1 }]]; if (sql.includes("FROM lead_mobile_mutex")) return [[{ id: 1 }]]; calls.push({ sql, params }); return [await query(sql, params)]; },
+    async query(sql, params) { if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]]; if (sql.includes("SELECT id, customer_name, status, customer_phone, customer_alternate_phone FROM leads")) return [[]]; if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: 4, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: 1, registry_columns: 2, normalizer_ready: 1 }]]; if (sql.includes("FROM lead_mobile_mutex")) return [[{ id: 1 }]]; calls.push({ sql, params }); return [await query(sql, params)]; },
   };
   require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { promise: () => ({ getConnection: async () => connection, query: async (sql, params) => [await query(sql, params)] }) } };
   delete require.cache[servicePath];
@@ -32,6 +32,7 @@ test("team member source directory returns only active eligible account fields",
 
 test("Team Member source account is revalidated before lead insertion", async () => {
   const { service, calls } = loadServiceWithDb(async (sql) => {
+    if (sql.includes("SELECT id, customer_name, status, customer_phone, customer_alternate_phone FROM leads")) return [];
     if (sql.includes("SELECT id FROM leads WHERE created_by_user_id")) return [];
     if (sql.includes("FROM departments WHERE LOWER(TRIM(name)) = 'sales'")) return [{ id: 3, name: "Sales" }];
     if (sql.includes("SELECT u.id FROM users u WHERE u.id = ?")) return [];
@@ -149,19 +150,11 @@ test("lead deletion is manager-only and rolls back if a child deletion fails", a
   assert.equal(statementOrder.some((sql) => sql.startsWith("DELETE FROM leads")), false, "a failed child cleanup never reaches lead deletion");
 });
 
-test("creation rejects an inactive or non-Sales assignee using employee profile membership", async () => {
-  const { service, calls } = loadServiceWithDb(async (sql) => {
-    if (sql.includes("SELECT id, name FROM departments")) return [{ id: 3, name: "Sales" }];
-    if (sql.includes("FROM leads WHERE created_by_user_id")) return [];
-    if (sql.includes("FROM users u") && sql.includes("LOWER(TRIM(d.name)) = 'sales'")) return [];
-    throw new Error(`Unexpected query ${sql}`);
-  });
-  const input = { customerName: "Customer", phone: "9876543210", address: "Address", leadType: "Commercial", leadDate: require("../src/services/leadPolicy").todayInKolkata(), initialRemark: "Call", assignedToId: 77 };
-  await assert.rejects(service.createLead(input, { id: 1, role: "manager" }, "request_123"), { code: "INVALID_ASSIGNEE" });
-  const eligibilityQuery = calls.find(({ sql }) => sql.includes("LOWER(TRIM(d.name)) = 'sales'")).sql;
-  assert.match(eligibilityQuery, /u\.role IN \('employee', 'department_manager'\)/);
-  assert.match(eligibilityQuery, /u\.status\s*=\s*'approved'/);
-  assert.match(eligibilityQuery, /u\.is_active\s*=\s*1/);
+test("creation rejects forged assignee fields", async () => {
+  const { service, calls } = loadServiceWithDb(async () => { throw new Error("Validation must reject before database access"); });
+  const input = { customerName: "Customer", phone: "9876543210", address: "Address", leadType: "Commercial", initialRemark: "Call", assignedToId: 77 };
+  await assert.rejects(service.createLead(input, { id: 1, role: "manager" }, "request_123"), { code: "LEAD_INVALID" });
+  assert.equal(calls.length, 0);
 });
 
 test("execution assignment rejects an inactive employee without assigning anyone", async () => {

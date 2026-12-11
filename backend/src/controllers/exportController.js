@@ -269,22 +269,29 @@ const exportEmployeeTasks = async (req, res) => {
 const exportEmployeeLeads = async (req, res) => {
   try {
     const tab = text(req.query, "tab", "current"); const search = text(req.query, "search").trim().toLowerCase(); const leadType = text(req.query, "leadType", "all");
-    if (!["current", "history"].includes(tab)) throw Object.assign(new Error("Invalid lead tab."), { statusCode: 400 });
+    if (!["current", "history", "created"].includes(tab)) throw Object.assign(new Error("Invalid lead tab."), { statusCode: 400 });
     if (!["all", "Residential", "Commercial"].includes(leadType)) throw Object.assign(new Error("Invalid lead type filter."), { statusCode: 400 });
     const sortBy = text(req.query, "sortBy", "customerName");
     const sortDirection = text(req.query, "sortDirection", "asc");
     const options = { search, leadType, sortBy, sortDirection, limit: MAX_EXPORT_ROWS + 1, exportOnly: true };
-    const rows = tab === "current"
+    const rows = tab === "created"
+      ? await leadService.listMyCreatedLeads(req.user, options, { exportOnly: true })
+      : tab === "current"
       ? await listMyLeads(req.user, options)
       : await leadService.listMyAssignmentHistoryForExport(req.user, options);
     if (rows.length > MAX_EXPORT_ROWS) throw Object.assign(new Error("This export contains more than 20,000 records. Narrow your results and try again."), { statusCode: 413 });
     const assignmentLabel = (row) => row.historical ? row.myAssignment : ({ submitted: "Awaiting review", rework_requested: "Changes requested", approved: "Approved", assigned: "In progress", ended: "Ended" }[row.workStatus] || row.workStatus);
     const elapsed = (days) => days == null ? "Not recorded" : `${days} ${days === 1 ? "day" : "days"}`;
     await sendWorkbook(res, {
-      filename: `my-${tab === "current" ? "current-leads" : "assignment-history"}-${filenameDate()}.xlsx`,
-      sheetName: tab === "current" ? "Current assignments" : "My history",
+      filename: `my-${tab === "current" ? "current-leads" : tab === "created" ? "created-leads" : "assignment-history"}-${filenameDate()}.xlsx`,
+      sheetName: tab === "current" ? "Current assignments" : tab === "created" ? "Created by me" : "My history",
       filters: `Tab ${tab}; lead type ${leadType}; search ${search || "none"}; sort ${sortBy} ${sortDirection}`,
-      columns: [
+      columns: tab === "created" ? [
+        { key: "leadReference", label: "Lead reference", width: 18 }, { key: "customerName", label: "Customer", width: 26 }, { key: "phone", label: "Phone", width: 18 },
+        { key: "alternatePhone", label: "Alternate phone", width: 18 }, { key: "address", label: "Address", width: 38, wrap: true }, { key: "leadType", label: "Lead type", width: 18 },
+        { key: "status", label: "Lead status", width: 18 }, { key: "intakeReviewStatus", label: "Intake review", width: 18 }, { key: "assignmentStatus", label: "Assignment", width: 24 },
+        { key: "source", label: "Source", width: 20 }, { key: "createdAt", label: "Created", width: 20 },
+      ] : [
         { key: "customerName", label: "Customer", width: 26 },
         { key: "phone", label: "Phone", width: 18 },
         { key: "alternatePhone", label: "Alternate phone", width: 18 },

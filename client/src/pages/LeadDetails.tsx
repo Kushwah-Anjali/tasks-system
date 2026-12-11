@@ -8,7 +8,7 @@ import ExportExcelButton from "../components/ui/ExportExcelButton";
 import UserAvatar from "../components/profile/UserAvatar";
 import LeadActivityTimeline from "../components/leads/LeadActivityTimeline";
 import SalesFollowUpPanel from "../components/leads/SalesFollowUpPanel";
-import { assignExecution, assignSalesLead, completeLead, deleteLead, getExecutionAssignees, getLead, getSalesAssignees, reviewExecutionAssignment, updateBusinessDetails, setManagerLeadStatus, reviewEmployeeLeadUpdate, returnFinalToSales } from "../services/leadService";
+import { assignExecution, assignSalesLead, completeLead, deleteLead, getExecutionAssignees, getLead, getSalesAssignees, reviewExecutionAssignment, updateBusinessDetails, setManagerLeadStatus, reviewEmployeeLeadUpdate, returnFinalToSales, markLeadIntakeReviewed } from "../services/leadService";
 import type { Assignee, Lead, LeadStatus } from "../types/lead";
 import { formatLeadAge, formatLeadDate, formatLeadTimestamp, leadDateRange, timestampKolkataDate, todayInKolkata } from "../utils/leadDates";
 import { getCurrentUser } from "../utils/authStorage";
@@ -210,6 +210,7 @@ export default function LeadDetails() {
             <h3 className="text-sm font-bold text-slate-800">Assignment</h3>
             <dl className="mt-3 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-4">
               <Field label="Created by">{lead.createdBy || "Not recorded"}</Field>
+              <div className="min-w-0"><dt className="text-xs font-medium text-slate-500">Intake review</dt><dd className="mt-1 flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800"><span className={`rounded-full px-2 py-1 text-xs ${lead.intakeReviewStatus === "pending" ? "bg-amber-100 text-amber-950" : "bg-slate-100 text-slate-700"}`}>{lead.intakeReviewStatus === "pending" ? "New · awaiting manager review" : lead.intakeReviewStatus === "reviewed" ? `Reviewed${lead.intakeReviewedBy ? ` by ${lead.intakeReviewedBy}` : ""}` : "Not required"}</span>{isManager && lead.intakeReviewStatus === "pending" && <button type="button" disabled={saving} onClick={() => void run(() => markLeadIntakeReviewed(lead.id))} className="rounded-md border border-blue-300 px-2 py-1 text-xs font-bold text-blue-800 disabled:opacity-50">Mark Reviewed</button>}</dd></div>
               <Field label="Current assignees">{lead.assignedToName || "Unassigned"}</Field>
               <Field label="Last assignee">{lead.lastAssigneeName || "—"}</Field>
               <Field label="Next-action owner">{lead.nextActionOwnerName || "Not recorded"}</Field>

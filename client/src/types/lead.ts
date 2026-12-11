@@ -1,6 +1,6 @@
 export const LEAD_STATUSES = ["Pending", "Follow-up", "On Hold", "Final", "Working", "Completed", "Cancelled"] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
-export const LEAD_VIEWS = ["All", ...LEAD_STATUSES] as const;
+export const LEAD_VIEWS = ["All", "New Leads to Review", ...LEAD_STATUSES] as const;
 export type LeadView = (typeof LEAD_VIEWS)[number];
 export const LEAD_SOURCES = ["Referral", "Channel Sales", "Other", "Team Member"] as const;
 export type LeadSource = (typeof LEAD_SOURCES)[number] | "Phone" | "WhatsApp" | "Website" | "Walk-in";
@@ -219,6 +219,9 @@ export interface Lead {
   nextActionOwnerId: number | null;
   nextActionOwnerName: string;
   needsCreatorReview: boolean;
+  intakeReviewStatus: "not_required" | "pending" | "reviewed";
+  intakeReviewedAt: string | null;
+  intakeReviewedBy: string | null;
   reviewKind: string | null;
   heldFromStatus: LeadStatus | null;
   finalizedAt: string | null;
@@ -255,7 +258,6 @@ export interface CreateLeadInput {
   suryamitra?: string;
   firstContact?: { date: string; time?: string; note?: string } | null;
   initialRemark: string;
-  assignedToId: string | null;
 }
 export interface LeadListQuery {
   view: LeadView;
@@ -268,4 +270,6 @@ export interface LeadListQuery {
   sortBy: "customerName" | "address" | "leadType" | "createdBy" | "status" | "leadDate" | "nextFollowUp" | "assignedToName" | "referral" | "ageDays" | "latestRemark";
   sortDirection: "asc" | "desc";
 }
-export interface LeadListResponse { leads: Lead[]; total: number; page: number; pageSize: number; counts: Record<LeadView, number>; reviewCount: number; }
+export interface LeadListResponse { leads: Lead[]; total: number; page: number; pageSize: number; counts: Record<LeadView, number>; reviewCount: number; intakeReviewCount: number; }
+export interface EmployeeCreatedLeadRow { leadId: number; leadReference: string; customerName: string; phone: string; alternatePhone: string; address: string; source: string; sourceDetail: string; referredBy: string; referrerPhone: string; channelPartner: string; suryamitra: string; leadType: string; status: LeadStatus; intakeReviewStatus: "not_required" | "pending" | "reviewed"; assignmentStatus: string; createdAt: string; }
+export interface EmployeeCreatedLeadResponse { rows: EmployeeCreatedLeadRow[]; total: number; page: number; pageSize: number; count: number; }

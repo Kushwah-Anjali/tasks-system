@@ -13,6 +13,7 @@ const employee = roleMiddleware("employee", "department_manager");
 router.use(authMiddleware);
 router.get("/mine", employee, controller.mine);
 router.get("/mine/history", employee, controller.mineHistory);
+router.get("/mine/created", employee, controller.mineCreated);
 router.get("/mine/export", employee, exportController.exportEmployeeLeads);
 router.get("/schedules", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, controller.scheduleList);
 router.get("/:id/history/:assignmentId", employee, controller.mineHistoryDetail);
@@ -27,9 +28,10 @@ router.get("/:id", roleMiddleware("manager", "employee", "department_manager"), 
 router.get("/:id/schedules", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, controller.leadSchedules);
 router.get("/:id/history", roleMiddleware("manager", "employee", "department_manager"), controller.details);
 
-router.post("/", manager, csrfOriginMiddleware, controller.create);
+router.post("/", roleMiddleware("manager", "employee"), csrfOriginMiddleware, controller.create);
 router.patch("/:id/business-details", manager, csrfOriginMiddleware, controller.businessDetails);
 router.post("/:id/sales-assignment", manager, csrfOriginMiddleware, controller.salesAssignment);
+router.post("/:id/intake-review", manager, csrfOriginMiddleware, controller.intakeReview);
 router.post("/:id/execution", manager, csrfOriginMiddleware, controller.execution);
 router.post("/:id/assignments/:assignmentId/review", manager, csrfOriginMiddleware, controller.assignmentReview);
 router.post("/:id/update-submission", employee, csrfOriginMiddleware, controller.employeeSubmission);

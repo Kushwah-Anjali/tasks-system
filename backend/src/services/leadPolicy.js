@@ -4,7 +4,7 @@ const LEAD_SOURCES = ["Referral", "Channel Sales", "Other", "Team Member"];
 const LEGACY_LEAD_SOURCES = ["Phone", "WhatsApp", "Website", "Walk-in"];
 const OTHER_SOURCE_DETAILS = ["Social Media", "Phone", "WhatsApp", "Walk-in", "Other"];
 const LEAD_TYPES = ["Residential", "Commercial"];
-const LEAD_VIEWS = ["All", ...LEAD_STATUSES];
+const LEAD_VIEWS = ["All", "New Leads to Review", ...LEAD_STATUSES];
 
 class LeadError extends Error {
   constructor(message, statusCode = 400, code = "LEAD_INVALID", field = null) {
@@ -13,6 +13,7 @@ class LeadError extends Error {
     this.statusCode = statusCode;
     this.code = code;
     this.field = field;
+    this.matches = null;
   }
 }
 
@@ -48,7 +49,7 @@ const validateCreateLead = (body) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new LeadError("Lead details are required.");
   // Older clients may still submit leadDate. Accept it for compatibility, but
   // never use it to choose a new lead's creation date.
-  const allowed = new Set(["customerName", "phone", "alternatePhone", "address", "source", "sourceDetail", "sourceTeamMemberId", "referredBy", "referrerPhone", "channelPartner", "suryamitra", "leadType", "leadDate", "nextFollowUp", "firstContact", "initialRemark", "assignedToId"]);
+  const allowed = new Set(["customerName", "phone", "alternatePhone", "address", "source", "sourceDetail", "sourceTeamMemberId", "referredBy", "referrerPhone", "channelPartner", "suryamitra", "leadType", "leadDate", "nextFollowUp", "firstContact", "initialRemark"]);
   if (Object.keys(body).some((key) => !allowed.has(key))) throw new LeadError("Lead details contain unsupported fields.");
   const customerName = cleanText(body.customerName, "Customer name", { required: true, max: 100 });
   if (typeof body.phone !== "string" || !body.phone) throw new LeadError("Customer phone is required.", 400, "LEAD_INVALID", "phone");
@@ -99,9 +100,7 @@ const validateCreateLead = (body) => {
   const firstContact = body.firstContact ?? null;
   if (firstContact !== null && (typeof firstContact !== "object" || Array.isArray(firstContact) || Object.keys(firstContact).some((key) => !["action", "date", "time", "note"].includes(key)))) throw new LeadError("First contact contains unsupported fields.");
   const initialRemark = cleanText(body.initialRemark, "Initial remark", { required: true, max: 1000 });
-  const assignedToId = body.assignedToId === "" || body.assignedToId === undefined || body.assignedToId === null ? null : Number(body.assignedToId);
-  if (assignedToId !== null && (!Number.isSafeInteger(assignedToId) || assignedToId <= 0)) throw new LeadError("Choose a valid Sales employee.");
-  return { customerName, phone, alternatePhone, address, source, sourceDetail: sourceDetail || null, sourceTeamMemberId, referredBy, referrerPhone, channelPartner, suryamitra, leadType, firstContact, initialRemark, assignedToId };
+  return { customerName, phone, alternatePhone, address, source, sourceDetail: sourceDetail || null, sourceTeamMemberId, referredBy, referrerPhone, channelPartner, suryamitra, leadType, firstContact, initialRemark };
 };
 
 const validateId = (value, label = "Lead id") => {
