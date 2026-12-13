@@ -804,18 +804,17 @@ const allowBodyFields = (body, fields) => {
 const createLead = async (input, user, requestKey) => {
   const data = policy.validateCreateLead(input);
   const isManager = user?.role === "manager";
-  if (!isManager && user?.role !== "employee") throw new policy.LeadError("Lead creation is available to main managers and Sales employees.", 403, "FORBIDDEN");
+  if (!isManager && !["employee", "department_manager"].includes(user?.role)) throw new policy.LeadError("Lead creation is available to main managers, Sales employees, and Sales Department Managers.", 403, "FORBIDDEN");
   if (!isManager && data.firstContact) throw new policy.LeadError("An unassigned intake lead cannot have a scheduled contact.", 400, "LEAD_INVALID", "firstContact");
   const firstContact = isManager && data.firstContact ? validateNewContact(data.firstContact) : null;
   const outcome = await withTransaction(async (connection) => {
     if (!isManager) {
-      const [eligible] = await connection.query(
-        `SELECT u.id FROM users u INNER JOIN employees e ON e.user_id = u.id
-         INNER JOIN departments d ON d.id = e.department_id
-         WHERE u.id = ? AND u.role = 'employee' AND u.status = 'approved' AND u.is_active = 1
-           AND LOWER(TRIM(d.name)) = 'sales' LIMIT 1 FOR UPDATE`, [user.id]
-      );
-      if (!eligible.length) throw new policy.LeadError("Active, approved Sales employee access is required.", 403, "FORBIDDEN");
+      try {
+        await getActiveSalesEmployee(connection, user.id, true);
+      } catch (error) {
+        if (error?.code === "INVALID_ASSIGNEE") throw new policy.LeadError("Active, approved Sales employee access is required.", 403, "FORBIDDEN");
+        throw error;
+      }
     }
     const [dupes] = await connection.query("SELECT id FROM leads WHERE created_by_user_id = ? AND create_request_key = ? LIMIT 1 FOR UPDATE", [user.id, requestKey]);
     if (dupes.length) return { lead: await loadLeadDetail(connection, Number(dupes[0].id)), created: false, managers: [] };
@@ -1154,14 +1153,13 @@ const listMyLeads = async (user, options = {}) => {
 };
 
 const listMyCreatedLeads = async (user, query = {}, { exportOnly = false } = {}) => {
-  if (user?.role !== "employee") throw new policy.LeadError("Sales employee access is required.", 403, "FORBIDDEN");
-  const [eligible] = await db.promise().query(
-    `SELECT u.id FROM users u INNER JOIN employees e ON e.user_id = u.id
-     INNER JOIN departments d ON d.id = e.department_id
-     WHERE u.id = ? AND u.role = 'employee' AND u.status = 'approved' AND u.is_active = 1
-       AND LOWER(TRIM(d.name)) = 'sales' LIMIT 1`, [user.id]
-  );
-  if (!eligible.length) throw new policy.LeadError("Active, approved Sales employee access is required.", 403, "FORBIDDEN");
+  if (!["employee", "department_manager"].includes(user?.role)) throw new policy.LeadError("Sales employee access is required.", 403, "FORBIDDEN");
+  try {
+    await getActiveSalesEmployee(db.promise(), user.id);
+  } catch (error) {
+    if (error?.code === "INVALID_ASSIGNEE") throw new policy.LeadError("Active, approved Sales employee access is required.", 403, "FORBIDDEN");
+    throw error;
+  }
   const page = Number(query.page ?? 1); const pageSize = Number(query.pageSize ?? 10);
   if (!exportOnly && (!Number.isSafeInteger(page) || page < 1 || ![10, 25, 50].includes(pageSize))) throw new policy.LeadError("Invalid pagination values.");
   if (query.search !== undefined && (typeof query.search !== "string" || query.search.length > 100)) throw new policy.LeadError("Search must be 100 characters or fewer.");

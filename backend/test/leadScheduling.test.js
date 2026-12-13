@@ -16,10 +16,13 @@ function fixture({ assigned = false, failSchedule = false, duplicate = false, du
     if (sql.includes("SELECT TABLE_NAME FROM information_schema.TABLES")) return [[{ TABLE_NAME: "leads" }, { TABLE_NAME: "lead_mobile_mutex" }]]; if (sql.includes("SELECT id, customer_name, status, customer_phone, customer_alternate_phone FROM leads")) return [duplicateRows || []]; if (sql.includes("information_schema.TRIGGERS")) return [[{ installed: guardInstalled, leads_ready: 1, mutex_ready: 1, mutex_columns: 2, registry_ready: guardObjectsReady ? 1 : 0, registry_columns: 2, normalizer_ready: 1 }]];
     if (sql.includes("FROM lead_mobile_mutex")) return [mutexPresent ? [{ id: 1 }] : []];
     if (sql.startsWith("UPDATE leads SET intake_review_status = 'reviewed'")) { row.intake_review_status = "reviewed"; return [{ affectedRows: 1 }]; }
-    if (sql.includes("u.role = 'employee' AND u.status = 'approved' AND u.is_active = 1")) return [salesEligible ? [{ id: 4 }] : []];
+    if (sql.includes("WHERE u.id = ? AND u.role IN ('employee', 'department_manager')")) {
+      const targetId = Number(params?.[0]);
+      if (targetId === 4 || targetId === 5) return [salesEligible ? [{ id: targetId, full_name: "Sales user", department_id: 3 }] : []];
+      return [[{ id: targetId, full_name: "Sales", department_id: 3 }]];
+    }
     if (sql.includes("FROM leads WHERE created_by_user_id")) return [duplicate ? [{ id: 25 }] : []];
     if (sql.includes("SELECT id, name FROM departments")) return [[{ id: 3, name: "Sales" }]];
-    if (sql.includes("WHERE u.id = ? AND u.role IN ('employee', 'department_manager')")) return [[{ id: 2, full_name: "Sales", department_id: 3 }]];
     if (sql.includes("SELECT u.id FROM users u WHERE u.id = ?")) return [sourceMember ? [{ id: sourceMember.id }] : []];
     if (sql.includes("SELECT l.*")) return [[row]];
     if (sql.startsWith("SELECT role FROM users")) return [[{ role: "employee" }]];
@@ -62,7 +65,7 @@ test("creation rejects a forged assignment and always leaves new leads unassigne
   assert.equal(f.committed(), true);
 });
 
-test("active approved Sales employees create pending unassigned intake while other employee roles fail", async () => {
+test("active approved Sales employees and Department Managers create pending unassigned intake while non-Sales accounts fail", async () => {
   const f = fixture({ salesEligible: true });
   await f.service.createLead(input, { id: 4, role: "employee" }, "sales_create_123");
   const insert = f.calls.find((call) => call.sql.startsWith("INSERT INTO leads"));
@@ -70,9 +73,20 @@ test("active approved Sales employees create pending unassigned intake while oth
   assert.equal(insert.params[21], null, "employee creation cannot assign a lead");
   assert.equal(insert.params.at(-1), "pending");
   assert.ok(f.calls.some((call) => call.sql.includes("LOWER(TRIM(d.name)) = 'sales'") && call.sql.includes("u.is_active = 1")));
+
+  const departmentManager = fixture({ salesEligible: true });
+  const departmentManagerLead = await departmentManager.service.createLead(input, { id: 5, role: "department_manager" }, "sales_dm_create_123");
+  const departmentManagerInsert = departmentManager.calls.find((call) => call.sql.startsWith("INSERT INTO leads"));
+  assert.equal(departmentManagerInsert.params[20], 5, "creator attribution remains the Department Manager's session ID");
+  assert.equal(departmentManagerInsert.params[21], null, "Department Manager creation cannot assign a lead");
+  assert.equal(departmentManagerInsert.params.at(-1), "pending", "Sales Department Manager leads enter intake review");
+  assert.equal(departmentManagerLead.status, "Pending");
+  assert.equal(departmentManager.calls.some((call) => call.sql.includes("INSERT INTO lead_assignments")), false);
+  assert.equal(departmentManager.committed(), true);
+
   const denied = fixture();
   await assert.rejects(denied.service.createLead(input, { id: 4, role: "employee" }, "non_sales_123"), { code: "FORBIDDEN" });
-  await assert.rejects(denied.service.createLead(input, { id: 4, role: "department_manager" }, "dept_mgr_123"), { code: "FORBIDDEN" });
+  await assert.rejects(denied.service.createLead(input, { id: 4, role: "department_manager" }, "non_sales_dm_123"), { code: "FORBIDDEN" });
 });
 
 test("duplicate matching checks both submitted numbers against both stored fields and returns deduplicated summaries", async () => {

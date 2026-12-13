@@ -157,6 +157,133 @@ test("creation rejects forged assignee fields", async () => {
   assert.equal(calls.length, 0);
 });
 
+const createLeadAuthInput = {
+  customerName: "Authorization check",
+  phone: "9876543210",
+  address: "Address",
+  leadType: "Commercial",
+  initialRemark: "Initial contact",
+};
+
+const createLeadAuthProbe = (salesProfileEligible) => {
+  let eligibilitySql = "";
+  let eligibilityParams = null;
+  const { service, calls, didRollback } = loadServiceWithDb(async (sql, params) => {
+    if (sql.includes("FROM users u") && sql.includes("INNER JOIN employees e ON e.user_id = u.id")) {
+      eligibilitySql = sql;
+      eligibilityParams = params;
+      return salesProfileEligible ? [{ id: params[0] }] : [];
+    }
+    if (sql.includes("SELECT id FROM leads WHERE created_by_user_id = ?")) throw new Error("CREATE_AUTHORIZATION_PASSED");
+    throw new Error(`Unexpected query ${sql}`);
+  });
+  return { service, calls, didRollback, getEligibilitySql: () => eligibilitySql, getEligibilityParams: () => eligibilityParams };
+};
+
+test("main managers and eligible Sales employees and Department Managers pass lead creation authorization", async () => {
+  const cases = [
+    { id: 1, role: "manager" },
+    { id: 2, role: "employee" },
+    { id: 3, role: "department_manager" },
+  ];
+  for (const user of cases) {
+    const probe = createLeadAuthProbe(true);
+    await assert.rejects(
+      probe.service.createLead(createLeadAuthInput, user, `create_auth_${user.id}`),
+      /CREATE_AUTHORIZATION_PASSED/,
+      `${user.role} must pass authorization and reach the next create step`
+    );
+    if (user.role !== "manager") {
+      const sql = probe.getEligibilitySql();
+      assert.match(sql, /INNER JOIN employees e ON e\.user_id = u\.id/);
+      assert.match(sql, /INNER JOIN departments d ON d\.id = e\.department_id/);
+      assert.match(sql, /u\.role IN \('employee', 'department_manager'\)/);
+      assert.match(sql, /u\.status = 'approved'/);
+      assert.match(sql, /u\.is_active = 1/);
+      assert.match(sql, /LOWER\(TRIM\(d\.name\)\) = 'sales'/);
+      assert.deepEqual(probe.getEligibilityParams(), [user.id]);
+    } else {
+      assert.equal(probe.getEligibilitySql(), "", "main managers retain the eligibility bypass");
+    }
+  }
+});
+
+test("lead creation denies other-department accounts and Department Managers without active approved Sales profiles", async () => {
+  const deniedUsers = [
+    { id: 4, role: "employee", reason: "other-department employee" },
+    { id: 5, role: "department_manager", reason: "other-department manager" },
+    { id: 6, role: "department_manager", reason: "inactive Sales Department Manager" },
+    { id: 7, role: "department_manager", reason: "unapproved Sales Department Manager" },
+    { id: 8, role: "department_manager", reason: "Department Manager without employee profile" },
+  ];
+  for (const user of deniedUsers) {
+    const probe = createLeadAuthProbe(false);
+    await assert.rejects(
+      probe.service.createLead(createLeadAuthInput, user, `create_auth_${user.id}`),
+      { statusCode: 403, code: "FORBIDDEN" },
+      `${user.reason} must be denied`
+    );
+    assert.equal(probe.calls.some(({ sql }) => sql.startsWith("INSERT INTO leads")), false, `${user.reason} must not insert a lead`);
+    assert.equal(probe.didRollback(), true, `${user.reason} must roll back the create transaction`);
+  }
+});
+
+test("Created by Me returns only the authenticated Sales creator's leads for Employees and Department Managers", async () => {
+  const completedLead = {
+    id: 25, customer_name: "Completed customer", customer_phone: "9876543210", customer_alternate_phone: null,
+    address: "Address", source: null, source_detail: null, referred_by: null, referrer_phone: null,
+    channel_partner: null, suryamitra: null, lead_type: "Residential", status: "Completed",
+    intake_review_status: "reviewed", created_at: "2026-12-01 10:00:00", assigned_to: "Installer",
+  };
+  for (const user of [{ id: 22, role: "employee" }, { id: 23, role: "department_manager" }]) {
+    const observed = [];
+    const { service } = loadServiceWithDb(async (sql, params) => {
+      observed.push({ sql, params });
+      if (sql.includes("FROM users u") && sql.includes("INNER JOIN employees e ON e.user_id = u.id")) return [{ id: user.id }];
+      if (sql.startsWith("SELECT COUNT(*) AS total FROM leads l")) return [{ total: 1 }];
+      if (sql.includes("SELECT l.id, l.customer_name") && sql.includes("FROM leads l")) return [completedLead];
+      throw new Error(`Unexpected query ${sql}`);
+    });
+    const result = await service.listMyCreatedLeads(user, {
+      page: 2, pageSize: 10, search: "customer", leadType: "Residential", sortBy: "customerName", sortDirection: "asc",
+    });
+    const eligibility = observed.find(({ sql }) => sql.includes("FROM users u"));
+    assert.match(eligibility.sql, /u\.role IN \('employee', 'department_manager'\)/);
+    assert.match(eligibility.sql, /u\.status = 'approved'/);
+    assert.match(eligibility.sql, /u\.is_active = 1/);
+    assert.match(eligibility.sql, /INNER JOIN employees e ON e\.user_id = u\.id/);
+    assert.match(eligibility.sql, /LOWER\(TRIM\(d\.name\)\) = 'sales'/);
+    const leadQueries = observed.filter(({ sql }) => sql.includes("FROM leads l"));
+    assert.equal(leadQueries.length, 2, "the page and count use the same creator-scoped result set");
+    for (const { sql, params } of leadQueries) {
+      assert.match(sql, /WHERE l\.created_by_user_id = \?/);
+      assert.deepEqual(params.slice(0, 3), [user.id, "Residential", "%customer%"]);
+      assert.equal(params.includes(1), false, "the query must not substitute another user's ID");
+    }
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.rows[0].status, "Completed", "completed leads remain visible");
+    assert.equal(result.total, 1);
+    assert.equal(result.count, 1);
+    assert.equal(result.page, 2);
+    assert.equal(result.pageSize, 10);
+    assert.equal(leadQueries.find(({ sql }) => sql.startsWith("SELECT l.id")).params.at(-1), 10);
+    assert.equal(leadQueries.find(({ sql }) => sql.startsWith("SELECT l.id")).params.at(-2), 10);
+  }
+});
+
+test("Created by Me preserves manager denial and rejects non-Sales Employee and Department Manager accounts", async () => {
+  for (const user of [{ id: 1, role: "manager" }, { id: 24, role: "employee" }, { id: 25, role: "department_manager" }]) {
+    const observed = [];
+    const { service } = loadServiceWithDb(async (sql) => {
+      observed.push(sql);
+      if (sql.includes("FROM users u") && sql.includes("INNER JOIN employees e ON e.user_id = u.id")) return [];
+      throw new Error(`Unexpected query ${sql}`);
+    });
+    await assert.rejects(service.listMyCreatedLeads(user, { page: 1, pageSize: 10 }), { statusCode: 403, code: "FORBIDDEN" });
+    assert.equal(observed.some((sql) => sql.includes("FROM leads l")), false, `${user.role} cannot query created leads without access`);
+  }
+});
+
 test("execution assignment rejects an inactive employee without assigning anyone", async () => {
   const { service, calls } = loadServiceWithDb(async (sql) => {
     if (sql.includes("SELECT l.*")) return [{ id: 5, status: "Final", final_confirmed_at: null, assigned_to_user_id: null, current_department_id: 3 }];

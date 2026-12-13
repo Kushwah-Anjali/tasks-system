@@ -72,6 +72,46 @@ test("Lead employee actions accept Department Managers while manager-only review
   assert.equal(reviewNext, false);
 });
 
+test("only lead creation adds Department Managers to its role middleware", () => {
+  const routes = leadRoutes.stack.filter((layer) => layer.route);
+  const createRoute = routes.find((layer) => layer.route.path === "/" && layer.route.methods.post);
+  assert.ok(createRoute);
+  const middleware = createRoute.route.stack[0].handle;
+  for (const role of ["manager", "employee", "department_manager"]) {
+    let allowed = false;
+    middleware({ user: { role } }, response(), () => { allowed = true; });
+    assert.equal(allowed, true, `${role} should pass the create route role check`);
+  }
+  const denied = response();
+  let allowed = false;
+  middleware({ user: { role: "admin" } }, denied, () => { allowed = true; });
+  assert.equal(allowed, false);
+  assert.equal(denied.statusCode, 403);
+
+  const reviewRoute = routes.find((layer) => layer.route.path === "/:id/intake-review" && layer.route.methods.post);
+  assert.ok(reviewRoute);
+  const reviewDenied = response();
+  reviewRoute.route.stack[0].handle({ user: { role: "department_manager" } }, reviewDenied, () => { allowed = true; });
+  assert.equal(reviewDenied.statusCode, 403, "intake review must remain manager-only");
+});
+
+test("Created by Me route uses the existing Employee and Department Manager role middleware", () => {
+  const routes = leadRoutes.stack.filter((layer) => layer.route);
+  const createdRoute = routes.find((layer) => layer.route.path === "/mine/created" && layer.route.methods.get);
+  assert.ok(createdRoute);
+  const middleware = createdRoute.route.stack[0].handle;
+  for (const role of ["employee", "department_manager"]) {
+    let allowed = false;
+    middleware({ user: { role } }, response(), () => { allowed = true; });
+    assert.equal(allowed, true, `${role} should pass the Created by Me route role check`);
+  }
+  const managerDenied = response();
+  let managerAllowed = false;
+  middleware({ user: { role: "manager" } }, managerDenied, () => { managerAllowed = true; });
+  assert.equal(managerAllowed, false);
+  assert.equal(managerDenied.statusCode, 403, "main-manager behavior remains unchanged on this personal endpoint");
+});
+
 test("Department Managers have personal task endpoints but cannot reach company-wide task endpoints", () => {
   const routes = taskRoutes.stack.filter((layer) => layer.route);
   const personal = routes.find((layer) => layer.route.path === "/my" && layer.route.methods.get);

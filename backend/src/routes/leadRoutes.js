@@ -28,7 +28,7 @@ router.get("/:id", roleMiddleware("manager", "employee", "department_manager"), 
 router.get("/:id/schedules", roleMiddleware("manager", "employee", "department_manager"), salesScheduleAccessMiddleware, controller.leadSchedules);
 router.get("/:id/history", roleMiddleware("manager", "employee", "department_manager"), controller.details);
 
-router.post("/", roleMiddleware("manager", "employee"), csrfOriginMiddleware, controller.create);
+router.post("/", roleMiddleware("manager", "employee", "department_manager"), csrfOriginMiddleware, controller.create);
 router.patch("/:id/business-details", manager, csrfOriginMiddleware, controller.businessDetails);
 router.post("/:id/sales-assignment", manager, csrfOriginMiddleware, controller.salesAssignment);
 router.post("/:id/intake-review", manager, csrfOriginMiddleware, controller.intakeReview);

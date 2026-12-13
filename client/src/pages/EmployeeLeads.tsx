@@ -47,6 +47,7 @@ const statusClass = (row: EmployeeLeadListRow) =>
 
 export default function EmployeeLeads() {
   const user = getCurrentUser();
+  const canCreateLead = (user?.role === "employee" || user?.role === "department_manager") && user?.department?.trim().toLowerCase() === "sales";
   const [savedListState] = useState(() => readRouteListState("employee-leads-list", { tab: "current" as LeadsTab, search: "", leadType: "all" as "all" | "Residential" | "Commercial", pageIndex: 0, pageSize: 10 as (typeof PAGE_SIZES)[number], sorting: [{ id: "customerName", desc: false }] as SortingState }));
   const [current, setCurrent] = useState<EmployeeLeadListResponse>();
   const [history, setHistory] = useState<EmployeeLeadListResponse>();
@@ -55,7 +56,7 @@ export default function EmployeeLeads() {
   const [error, setError] = useState("");
   const [loadedKey, setLoadedKey] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [tab, setTab] = useState<LeadsTab>(savedListState.tab === "created" && !(user?.role === "employee" && user.department?.trim().toLowerCase() === "sales") ? "current" : savedListState.tab);
+  const [tab, setTab] = useState<LeadsTab>(savedListState.tab === "created" && !canCreateLead ? "current" : savedListState.tab);
   const [search, setSearch] = useState(savedListState.search);
   const [leadType, setLeadType] = useState<"all" | "Residential" | "Commercial">(savedListState.leadType);
   const [pageIndex, setPageIndex] = useState(savedListState.pageIndex);
@@ -179,12 +180,12 @@ export default function EmployeeLeads() {
     <main className="mx-auto min-w-0 max-w-[1500px] space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 id="employee-leads-heading" tabIndex={-1} className="text-2xl font-bold text-slate-900">My Leads</h1><p className="mt-1 text-sm text-slate-600">Your assigned leads and work history.</p></div>
-        <div className="flex gap-2">{user?.role === "employee" && user.department?.trim().toLowerCase() === "sales" && <button type="button" onClick={() => setCreateOpen(true)} className="rounded-lg bg-blue-700 px-3 py-2.5 text-sm font-semibold text-white">Create Lead</button>}{user?.department?.trim().toLowerCase() === "sales" && <Link to="/employee-leads/scheduled" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700">Scheduled Leads</Link>}</div>
+        <div className="flex gap-2">{canCreateLead && <button type="button" onClick={() => setCreateOpen(true)} className="rounded-lg bg-blue-700 px-3 py-2.5 text-sm font-semibold text-white">Create Lead</button>}{user?.department?.trim().toLowerCase() === "sales" && <Link to="/employee-leads/scheduled" className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-700">Scheduled Leads</Link>}</div>
       </header>
       <div role="tablist" aria-label="My Leads" className="flex gap-2 border-b border-slate-200">
         <button id="current-assignments-tab" role="tab" aria-selected={tab === "current"} onClick={() => { setTab("current"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "current" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>Current Assignments <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{current?.count ?? 0}</span></button>
         <button id="my-history-tab" role="tab" aria-selected={tab === "history"} onClick={() => { setTab("history"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "history" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>My History <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{history?.count ?? 0}</span></button>
-        {user?.role === "employee" && user.department?.trim().toLowerCase() === "sales" && <button id="created-by-me-tab" role="tab" aria-selected={tab === "created"} onClick={() => { setTab("created"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "created" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>Created by Me <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{created?.count ?? 0}</span></button>}
+        {canCreateLead && <button id="created-by-me-tab" role="tab" aria-selected={tab === "created"} onClick={() => { setTab("created"); setPageIndex(0); }} className={`rounded-t-lg px-3 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${tab === "created" ? "border-b-2 border-blue-700 text-blue-800" : "text-slate-600"}`}>Created by Me <span className="ml-1 rounded-full bg-slate-100 px-1.5 text-xs">{created?.count ?? 0}</span></button>}
       </div>
       <section className="app-glass rounded-xl border border-slate-200  p-3  sm:p-4" aria-label="Assignment filters">
         <div className="flex flex-wrap items-end gap-3">
@@ -217,6 +218,6 @@ export default function EmployeeLeads() {
         </footer>}
       </section>}
     </main>
-    {createOpen && <CreateLeadDialog employeeMode onClose={() => setCreateOpen(false)} onCreated={() => { setCreateOpen(false); setRefreshKey((value) => value + 1); }} />}
+    {createOpen && canCreateLead && <CreateLeadDialog employeeMode onClose={() => setCreateOpen(false)} onCreated={() => { setCreateOpen(false); setRefreshKey((value) => value + 1); }} />}
   </EmployeeDashboardLayout>;
 }
