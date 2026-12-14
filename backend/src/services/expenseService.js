@@ -2,6 +2,19 @@ const crypto = require("node:crypto");
 const db = require("../config/db");
 
 const fail = (message, code, statusCode = 400) => Object.assign(new Error(message), { code, statusCode });
+const EXPENSE_TIMESTAMP_FIELDS = ["created_at", "updated_at", "submitted_at"];
+const serializeExpenseTimestampRows = (rows) => rows.map((row) => {
+  const result = { ...row };
+  for (const field of EXPENSE_TIMESTAMP_FIELDS) {
+    const epochField = `${field}_epoch`;
+    if (!Object.hasOwn(result, epochField)) continue;
+    const epoch = result[epochField];
+    if (epoch === null || epoch === undefined) result[field] = null;
+    else if (Number.isFinite(Number(epoch))) result[field] = new Date(Number(epoch) * 1000).toISOString();
+    delete result[epochField];
+  }
+  return result;
+});
 const requiredNumber = (value) => {
   if (typeof value === "number") return value;
   if (typeof value !== "string" || !value.trim() || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return Number.NaN;
@@ -87,12 +100,13 @@ const submitExpense = async (userId, role, rawInput, receiptToken = null) => {
 
 const rowsForUser = async (userId) => {
   const [rows] = await db.promise().query(`SELECT e.id,e.expense_date,e.work_description,e.kilometres,e.fuel_amount,e.other_amount,e.other_explanation,
-    e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,
+    e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,UNIX_TIMESTAMP(e.created_at) AS created_at_epoch,
     (SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,
+    (SELECT UNIX_TIMESTAMP(v.submitted_at) FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at_epoch,
     (e.fuel_amount+e.other_amount) AS total_amount,
     (SELECT r.id FROM daily_expense_receipts r WHERE r.expense_id=e.id AND r.version_number=e.current_version LIMIT 1) AS receipt_id
     FROM daily_expenses e WHERE e.submitted_by_user_id=? AND e.deleted_at IS NULL ORDER BY e.expense_date DESC,e.id DESC`, [userId]);
-  return rows;
+  return serializeExpenseTimestampRows(rows);
 };
 
 const reviewQueue = async (user) => {
@@ -101,12 +115,12 @@ const reviewQueue = async (user) => {
   else if (user.role === "department_manager" && user.can_review_team_expenses) { where = "e.status='awaiting_team_review' AND e.team_reviewer_user_id=? AND r.reports_to_user_id=e.team_reviewer_user_id"; params = [user.id]; }
   else throw fail("Team expense review permission is required.", "EXPENSE_FORBIDDEN", 403);
   const [rows] = await db.promise().query(`SELECT e.id,e.submitted_by_user_id,u.full_name AS submitter_name,e.expense_date,e.work_description,e.kilometres,e.fuel_amount,e.other_amount,e.other_explanation,
-    e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,(SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,(e.fuel_amount+e.other_amount) AS total_amount,
+    e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,UNIX_TIMESTAMP(e.created_at) AS created_at_epoch,(SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,(SELECT UNIX_TIMESTAMP(v.submitted_at) FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at_epoch,(e.fuel_amount+e.other_amount) AS total_amount,
     (SELECT x.id FROM daily_expense_receipts x WHERE x.expense_id=e.id AND x.version_number=e.current_version LIMIT 1) AS receipt_id
     FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id
     LEFT JOIN user_reporting_relationships r ON r.user_id=e.submitted_by_user_id
     WHERE e.deleted_at IS NULL AND ${where} ORDER BY e.created_at,e.id`, params);
-  return rows;
+  return serializeExpenseTimestampRows(rows);
 };
 
 const teamExpenses = async (user) => {
@@ -114,7 +128,7 @@ const teamExpenses = async (user) => {
   if(user.role==="manager"){where="e.submitted_by_user_id<>?";params=[user.id]}
   else if(user.role==="department_manager"&&user.can_review_team_expenses){where="r.reports_to_user_id=? AND e.submitted_by_user_id<>?";params=[user.id,user.id]}
   else throw fail("Team expense review permission is required.","EXPENSE_FORBIDDEN",403);
-  const [rows]=await db.promise().query(`SELECT e.id,e.submitted_by_user_id,u.full_name AS submitter_name,e.expense_date,e.work_description,e.kilometres,e.fuel_amount,e.other_amount,e.other_explanation,e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,(SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,(e.fuel_amount+e.other_amount) AS total_amount,(SELECT x.id FROM daily_expense_receipts x WHERE x.expense_id=e.id AND x.version_number=e.current_version LIMIT 1) AS receipt_id,reviewer.full_name AS team_reviewer_name,reviewer.can_review_team_expenses AS team_reviewer_can_review FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id LEFT JOIN user_reporting_relationships r ON r.user_id=e.submitted_by_user_id LEFT JOIN users reviewer ON reviewer.id=e.team_reviewer_user_id WHERE e.deleted_at IS NULL AND ${where} ORDER BY e.expense_date DESC,e.id DESC`,params);return rows;
+  const [rows]=await db.promise().query(`SELECT e.id,e.submitted_by_user_id,u.full_name AS submitter_name,e.expense_date,e.work_description,e.kilometres,e.fuel_amount,e.other_amount,e.other_explanation,e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,UNIX_TIMESTAMP(e.created_at) AS created_at_epoch,(SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,(SELECT UNIX_TIMESTAMP(v.submitted_at) FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at_epoch,(e.fuel_amount+e.other_amount) AS total_amount,(SELECT x.id FROM daily_expense_receipts x WHERE x.expense_id=e.id AND x.version_number=e.current_version LIMIT 1) AS receipt_id,reviewer.full_name AS team_reviewer_name,reviewer.can_review_team_expenses AS team_reviewer_can_review FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id LEFT JOIN user_reporting_relationships r ON r.user_id=e.submitted_by_user_id LEFT JOIN users reviewer ON reviewer.id=e.team_reviewer_user_id WHERE e.deleted_at IS NULL AND ${where} ORDER BY e.expense_date DESC,e.id DESC`,params);return serializeExpenseTimestampRows(rows);
 };
 
 const EXPENSE_STATUSES = ["approved", "recorded", "awaiting_team_review", "awaiting_final_approval", "returned"];
@@ -208,7 +222,7 @@ const monthlyExpenseHistory = async (user, filters) => {
   const visibleQuery = await buildExpenseHistoryFilter(user, filters);
   const query = visibleQuery.expenseDate ? await buildExpenseHistoryFilter(user, { ...filters, expenseDate: "" }) : visibleQuery;
   if (!query.month) throw fail("Choose a month for the expense summary.", "EXPENSE_INVALID");
-  const [rows] = await db.promise().query(`SELECT e.id,e.submitted_by_user_id,u.full_name AS submitter_name,e.expense_date,e.work_description,e.kilometres,e.fuel_amount,e.other_amount,e.other_explanation,e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,(SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,(e.fuel_amount+e.other_amount) AS total_amount,(SELECT x.id FROM daily_expense_receipts x WHERE x.expense_id=e.id AND x.version_number=e.current_version LIMIT 1) AS receipt_id FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id WHERE ${query.where.join(" AND ")} ORDER BY e.expense_date DESC,e.id DESC`, query.params);
+  const [rows] = await db.promise().query(`SELECT e.id,e.submitted_by_user_id,u.full_name AS submitter_name,e.expense_date,e.work_description,e.kilometres,e.fuel_amount,e.other_amount,e.other_explanation,e.status,e.review_stage,e.current_version,e.routing_reason,e.created_at,UNIX_TIMESTAMP(e.created_at) AS created_at_epoch,(SELECT v.submitted_at FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at,(SELECT UNIX_TIMESTAMP(v.submitted_at) FROM daily_expense_versions v WHERE v.expense_id=e.id AND v.version_number=e.current_version LIMIT 1) AS submitted_at_epoch,(e.fuel_amount+e.other_amount) AS total_amount,(SELECT x.id FROM daily_expense_receipts x WHERE x.expense_id=e.id AND x.version_number=e.current_version LIMIT 1) AS receipt_id FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id WHERE ${query.where.join(" AND ")} ORDER BY e.expense_date DESC,e.id DESC`, query.params);
   const calendarQuery = await buildExpenseHistoryFilter(user, { ...filters, search: "", status: "", expenseDate: "" });
   const [calendarRows] = await db.promise().query(`SELECT DISTINCT DATE_FORMAT(e.expense_date,'%Y-%m-%d') AS expense_date FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id WHERE ${calendarQuery.where.join(" AND ")} ORDER BY expense_date`, calendarQuery.params);
   const visibleRows = filters.expenseDate ? rows.filter((row) => String(row.expense_date).slice(0, 10) === filters.expenseDate) : rows;
@@ -219,7 +233,7 @@ const monthlyExpenseHistory = async (user, filters) => {
     summary.kilometreHundredths += Math.round(Number(row.kilometres || 0) * 100);
     if (Object.hasOwn(summary.statusCounts, row.status)) summary.statusCounts[row.status] += 1;
   }
-  return { expenses: visibleRows, calendarDates: calendarRows.map((row) => String(row.expense_date).slice(0, 10)), summary: { month: query.month, personId: query.personId, personName: query.personName, recordCount: summary.recordCount, fuelAmount: summary.fuelCents / 100, otherAmount: summary.otherCents / 100, totalCompanyExpense: (summary.fuelCents + summary.otherCents) / 100, kilometres: summary.kilometreHundredths / 100, statusCounts: summary.statusCounts } };
+  return { expenses: serializeExpenseTimestampRows(visibleRows), calendarDates: calendarRows.map((row) => String(row.expense_date).slice(0, 10)), summary: { month: query.month, personId: query.personId, personName: query.personName, recordCount: summary.recordCount, fuelAmount: summary.fuelCents / 100, otherAmount: summary.otherCents / 100, totalCompanyExpense: (summary.fuelCents + summary.otherCents) / 100, kilometres: summary.kilometreHundredths / 100, statusCounts: summary.statusCounts } };
 };
 
 const reviewerPermissionAlerts = async (user) => {
@@ -249,10 +263,10 @@ const authorizeExpense = async (connection, expense, user) => {
 };
 
 const getExpense = async (id, user) => {
-  const [rows] = await db.promise().query("SELECT e.*,u.full_name AS submitter_name,reviewer.full_name AS team_reviewer_name,(e.fuel_amount+e.other_amount) AS total_amount FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id LEFT JOIN users reviewer ON reviewer.id=e.team_reviewer_user_id WHERE e.id=? AND e.deleted_at IS NULL LIMIT 1", [id]);
+  const [rows] = await db.promise().query("SELECT e.*,UNIX_TIMESTAMP(e.created_at) AS created_at_epoch,UNIX_TIMESTAMP(e.updated_at) AS updated_at_epoch,u.full_name AS submitter_name,reviewer.full_name AS team_reviewer_name,(e.fuel_amount+e.other_amount) AS total_amount FROM daily_expenses e INNER JOIN users u ON u.id=e.submitted_by_user_id LEFT JOIN users reviewer ON reviewer.id=e.team_reviewer_user_id WHERE e.id=? AND e.deleted_at IS NULL LIMIT 1", [id]);
   if (!rows[0]) throw fail("Expense not found.", "EXPENSE_NOT_FOUND", 404);
   const connection = await db.promise().getConnection();
-  try { await authorizeExpense(connection, rows[0], user); const [versions] = await connection.query("SELECT version_number,actor_user_id,expense_date,work_description,kilometres,fuel_amount,other_amount,other_explanation,submitted_at FROM daily_expense_versions WHERE expense_id=? ORDER BY version_number", [id]); const [events] = await connection.query("SELECT ev.id,ev.actor_user_id,u.full_name AS actor_name,ev.action,ev.from_status,ev.to_status,ev.version_number,ev.reason,ev.created_at FROM daily_expense_events ev INNER JOIN users u ON u.id=ev.actor_user_id WHERE ev.expense_id=? ORDER BY ev.created_at,ev.id", [id]); const [receipt] = await connection.query("SELECT id,version_number,original_name,mime_type,byte_length FROM daily_expense_receipts WHERE expense_id=? AND version_number=? LIMIT 1", [id,rows[0].current_version]); return { ...rows[0], versions, events, receipt: receipt[0] || null }; } finally { connection.release(); }
+  try { await authorizeExpense(connection, rows[0], user); const [versions] = await connection.query("SELECT version_number,actor_user_id,expense_date,work_description,kilometres,fuel_amount,other_amount,other_explanation,submitted_at,UNIX_TIMESTAMP(submitted_at) AS submitted_at_epoch FROM daily_expense_versions WHERE expense_id=? ORDER BY version_number", [id]); const [events] = await connection.query("SELECT ev.id,ev.actor_user_id,u.full_name AS actor_name,ev.action,ev.from_status,ev.to_status,ev.version_number,ev.reason,ev.created_at,UNIX_TIMESTAMP(ev.created_at) AS created_at_epoch FROM daily_expense_events ev INNER JOIN users u ON u.id=ev.actor_user_id WHERE ev.expense_id=? ORDER BY ev.created_at,ev.id", [id]); const [receipt] = await connection.query("SELECT id,version_number,original_name,mime_type,byte_length FROM daily_expense_receipts WHERE expense_id=? AND version_number=? LIMIT 1", [id,rows[0].current_version]); return { ...serializeExpenseTimestampRows([rows[0]])[0], versions: serializeExpenseTimestampRows(versions), events: serializeExpenseTimestampRows(events), receipt: receipt[0] || null }; } finally { connection.release(); }
 };
 
 const resubmitExpense = async (id, user, rawInput, receiptToken = null) => {
@@ -315,4 +329,4 @@ const downloadReceipt = async (receiptId, user) => {
   const [rows]=await db.promise().query("SELECT r.contents,r.mime_type,r.original_name,r.byte_length,e.* FROM daily_expense_receipts r INNER JOIN daily_expenses e ON e.id=r.expense_id WHERE r.id=? AND e.deleted_at IS NULL LIMIT 1",[receiptId]);if(!rows[0])throw fail("Receipt not found.","RECEIPT_NOT_FOUND",404);const connection=await db.promise().getConnection();try{await authorizeExpense(connection,rows[0],user);return rows[0]}finally{connection.release()}
 };
 
-module.exports={submitExpense,rowsForUser,reviewQueue,teamExpenses,getExpenseTeamMembers,monthlyExpenseHistory,reviewerPermissionAlerts,listForExport,getExpense,resubmitExpense,reviewExpense,deleteExpense,uploadReceipt,downloadReceipt,validateInput};
+module.exports={submitExpense,rowsForUser,reviewQueue,teamExpenses,getExpenseTeamMembers,monthlyExpenseHistory,reviewerPermissionAlerts,listForExport,getExpense,resubmitExpense,reviewExpense,deleteExpense,uploadReceipt,downloadReceipt,validateInput,serializeExpenseTimestampRows};

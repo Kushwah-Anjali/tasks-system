@@ -1,5 +1,8 @@
 const db = require("../config/db");
 const policy = require("./leadPolicy");
+// Lead DATETIME values are represented as Asia/Kolkata wall-clock time.
+// UTC_TIMESTAMP plus a fixed offset avoids depending on the MySQL session timezone.
+const KOLKATA_TIMESTAMP_SQL = "DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 330 MINUTE)";
 const { leadStatusLabel, contactActionLabel } = require("./leadPresentation");
 const { presentActivity } = require("./leadActivityPresentation");
 const { assignmentRounds, calendarDays } = require("./assignmentTiming");
@@ -162,8 +165,8 @@ const ensureUnusedScheduleRequest = async (connection, requestKey) => {
 
 const addActivity = async (connection, { leadId, actorId, type, message, metadata = null, requestKey }) => {
   await connection.query(
-    `INSERT INTO lead_activities (lead_id, actor_user_id, event_type, message, metadata, request_key)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lead_activities (lead_id, actor_user_id, event_type, message, metadata, request_key, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ${KOLKATA_TIMESTAMP_SQL})`,
     [leadId, actorId, type, message, metadata === null ? null : JSON.stringify(metadata), requestKey]
   );
 };
@@ -188,8 +191,8 @@ const notify = async (connection, { recipientId, actorId, leadId, assignmentId =
 const addAssignmentEvent = async (connection, { assignmentId, leadId, actorId, type, message, metadata = null, requestKey }) => {
   await connection.query(
     `INSERT INTO lead_assignment_events
-       (assignment_id, lead_id, actor_user_id, event_type, message, metadata, request_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+       (assignment_id, lead_id, actor_user_id, event_type, message, metadata, request_key, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ${KOLKATA_TIMESTAMP_SQL})`,
     [assignmentId, leadId, actorId, type, message, metadata === null ? null : JSON.stringify(metadata), requestKey]
   );
 };
@@ -217,8 +220,8 @@ const getActiveSalesEmployee = async (connection, userId, lock = false) => {
 const insertAssignment = async (connection, { leadId, employee, departmentId, type, actorId, instruction }) => {
   const [result] = await connection.query(
     `INSERT INTO lead_assignments
-       (lead_id, user_id, department_id, assignment_type, assigned_by_user_id, instruction)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+       (lead_id, user_id, department_id, assignment_type, assigned_by_user_id, instruction, started_at)
+     VALUES (?, ?, ?, ?, ?, ?, ${KOLKATA_TIMESTAMP_SQL})`,
     [leadId, employee.id, departmentId, type, actorId, instruction || null]
   );
   return result.insertId;
@@ -226,12 +229,12 @@ const insertAssignment = async (connection, { leadId, employee, departmentId, ty
 
 const endAssignment = async (connection, assignment, reason) => {
   if (!assignment) return;
-  await connection.query("UPDATE lead_assignments SET ended_at = NOW(), ended_reason = ? WHERE id = ? AND ended_at IS NULL", [reason || null, assignment.id]);
+  await connection.query(`UPDATE lead_assignments SET ended_at = ${KOLKATA_TIMESTAMP_SQL}, ended_reason = ? WHERE id = ? AND ended_at IS NULL`, [reason || null, assignment.id]);
 };
 const resolvePendingSalesSchedules = async (connection, lead, actorId, reason, requestKey) => {
   const [rows] = await connection.query("SELECT * FROM lead_sales_followups WHERE lead_id = ? AND status = 'pending' FOR UPDATE", [lead.id]);
   for (const schedule of rows) {
-    await connection.query("UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [actorId, schedule.id]);
+    await connection.query(`UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = ${KOLKATA_TIMESTAMP_SQL}, updated_by_user_id = ?, version = version + 1 WHERE id = ?`, [actorId, schedule.id]);
     await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId: lead.id, assignmentId: schedule.assignment_id, actorId, type: "cancelled", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason, manager: true, requestKey: `${requestKey}_schedule_${schedule.id}` });
     if (schedule.assignment_id) {
       const [owners] = await connection.query("SELECT user_id FROM lead_assignments WHERE id = ?", [schedule.assignment_id]);
@@ -844,17 +847,17 @@ const createLead = async (input, user, requestKey) => {
         (customer_name, customer_phone, customer_alternate_phone, address, source, source_detail, source_team_member_user_id, source_schema_version, referred_by, referrer_phone,
          channel_partner, suryamitra, lead_type, department_id, current_department_id, lead_date,
          initial_remark, latest_remark, next_follow_up_date, status, created_by_user_id,
-         assigned_to_user_id, assigned_department_id, create_request_key, created_at, intake_review_status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         assigned_to_user_id, assigned_department_id, create_request_key, created_at, updated_at, intake_review_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [data.customerName, data.phone, data.alternatePhone || null, data.address, data.source, data.sourceDetail, data.sourceTeamMemberId, 2, data.referredBy || null, data.referrerPhone || null,
         data.channelPartner || null, data.suryamitra || null, data.leadType, sales.id, employee ? sales.id : null, leadDate,
         data.initialRemark, data.initialRemark, null, status, user.id,
-        null, null, requestKey, createdAtKolkata, isManager ? "not_required" : "pending"]
+        null, null, requestKey, createdAtKolkata, createdAtKolkata, isManager ? "not_required" : "pending"]
     );
     const leadId = result.insertId;
     await connection.query(
-      `INSERT INTO lead_activities (lead_id, actor_user_id, event_type, message, metadata, request_key)
-       VALUES (?, ?, 'created', ?, ?, ?)`,
+      `INSERT INTO lead_activities (lead_id, actor_user_id, event_type, message, metadata, request_key, created_at)
+       VALUES (?, ?, 'created', ?, ?, ?, ${KOLKATA_TIMESTAMP_SQL})`,
       [leadId, user.id, "Lead created in Sales.", JSON.stringify({ initialRemark: data.initialRemark, status, channelPartner: data.channelPartner || null, suryamitra: data.suryamitra || null }), requestKey]
     );
     if (firstContact) {
@@ -1209,7 +1212,7 @@ const updateBusinessDetails = async (id, body, user, requestKey) => {
     const values = [];
     if (changes.channelPartner) { updates.push("channel_partner = ?"); values.push(changes.channelPartner.newValue); }
     if (changes.suryamitra) { updates.push("suryamitra = ?"); values.push(changes.suryamitra.newValue); }
-    await connection.query(`UPDATE leads SET ${updates.join(", ")}, version = version + 1 WHERE id = ?`, [...values, leadId]);
+    await connection.query(`UPDATE leads SET ${updates.join(", ")}, updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [...values, leadId]);
     await addActivity(connection, { leadId, actorId: user.id, type: "business_details_updated", message: "Channel Partner or Suryamitra details updated.", metadata: changes, requestKey });
     return loadLeadDetail(connection, leadId);
   });
@@ -1226,9 +1229,9 @@ const submitEmployeeUpdate = async (id, body, user, assignmentId, requestKey) =>
       policy.ensureExecutionAssignment(lead, current, user.id, expectedId);
       if (! ["assigned", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not ready for another submission.", 409, "INVALID_TRANSITION");
       await ensureUnusedRequest(connection, requestKey);
-      await connection.query("UPDATE lead_assignments SET work_status = 'submitted', latest_update = ?, submitted_at = NOW(), review_instruction = NULL WHERE id = ?", [remark, current.id]);
+      await connection.query(`UPDATE lead_assignments SET work_status = 'submitted', latest_update = ?, submitted_at = ${KOLKATA_TIMESTAMP_SQL}, review_instruction = NULL WHERE id = ?`, [remark, current.id]);
       await addAssignmentEvent(connection, { assignmentId: current.id, leadId, actorId: user.id, type: "submitted", message: remark, requestKey });
-      await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
+      await connection.query(`UPDATE leads SET version=version+1, updated_at = ${KOLKATA_TIMESTAMP_SQL} WHERE id=?`, [leadId]);
       await addActivity(connection, { leadId, actorId: user.id, type: "execution_submitted", message: "Execution work submitted for manager review.", metadata: { assignmentId: current.id }, requestKey });
       await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_manager_review", title: "Execution work needs review", message: "An assigned employee submitted execution work for review." });
       return employeeLeadView(await loadLeadDetail(connection, leadId), user.id);
@@ -1237,8 +1240,8 @@ const submitEmployeeUpdate = async (id, body, user, assignmentId, requestKey) =>
     if (!current || current.assignment_type !== "sales" || current.work_status === "submitted") throw new policy.LeadError("This assignment already has an update awaiting manager review.", 409, current?.work_status === "submitted" ? "DUPLICATE_SUBMISSION" : "INVALID_TRANSITION");
     if (!["assigned", "approved", "rework_requested"].includes(current.work_status)) throw new policy.LeadError("This assignment is not ready for another update.", 409, "INVALID_TRANSITION");
     await ensureUnusedRequest(connection, requestKey);
-    await connection.query("UPDATE lead_assignments SET work_status = 'submitted', latest_update = ?, submitted_at = NOW(), reviewed_at = NULL, reviewed_by_user_id = NULL, review_instruction = NULL WHERE id = ?", [remark, current.id]);
-    await connection.query("UPDATE leads SET latest_remark = ?, needs_creator_review = 1, review_kind = 'manager_update', version = version + 1 WHERE id = ?", [remark, leadId]);
+    await connection.query(`UPDATE lead_assignments SET work_status = 'submitted', latest_update = ?, submitted_at = ${KOLKATA_TIMESTAMP_SQL}, reviewed_at = NULL, reviewed_by_user_id = NULL, review_instruction = NULL WHERE id = ?`, [remark, current.id]);
+    await connection.query(`UPDATE leads SET latest_remark = ?, needs_creator_review = 1, review_kind = 'manager_update', updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [remark, leadId]);
     await addAssignmentEvent(connection, { assignmentId: current.id, leadId, actorId: user.id, type: "submitted", message: remark, requestKey });
     await addActivity(connection, { leadId, actorId: user.id, type: "employee_update_submitted", message: remark, metadata: { assignmentId: current.id }, requestKey });
     await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: current.id, type: "lead_manager_review", title: "Lead update needs review", message: "An assigned employee submitted a lead update." });
@@ -1281,10 +1284,10 @@ const reviewEmployeeUpdate = async (id, assignmentIdValue, body, user, requestKe
     await ensureUnusedRequest(connection, requestKey);
     const message = remark || (decision === "return" ? "Instructions for reassignment." : "Submission acknowledged by manager.");
     const workStatus = decision === "return" ? "rework_requested" : "approved";
-    await connection.query("UPDATE lead_assignments SET work_status = ?, reviewed_at = NOW(), reviewed_by_user_id = ?, review_instruction = ? WHERE id = ?", [workStatus, user.id, decision === "return" ? remark : null, assignmentId]);
+    await connection.query(`UPDATE lead_assignments SET work_status = ?, reviewed_at = ${KOLKATA_TIMESTAMP_SQL}, reviewed_by_user_id = ?, review_instruction = ? WHERE id = ?`, [workStatus, user.id, decision === "return" ? remark : null, assignmentId]);
     if (decision === "acknowledge") {
       await connection.query(
-        "UPDATE lead_assignments SET ended_at = NOW(), ended_reason = ? WHERE id = ? AND ended_at IS NULL",
+        `UPDATE lead_assignments SET ended_at = ${KOLKATA_TIMESTAMP_SQL}, ended_reason = ? WHERE id = ? AND ended_at IS NULL`,
         ["Acknowledged by manager.", assignmentId]
       );
     }
@@ -1295,12 +1298,12 @@ const reviewEmployeeUpdate = async (id, assignmentIdValue, body, user, requestKe
     );
     const hasPendingSalesReview = Number(pendingSalesReviews[0]?.pending_count || 0) > 0;
     await connection.query(
-      "UPDATE leads SET needs_creator_review = ?, review_kind = ?, version = version + 1 WHERE id = ?",
+      `UPDATE leads SET needs_creator_review = ?, review_kind = ?, updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`,
       [hasPendingSalesReview ? 1 : 0, hasPendingSalesReview ? "manager_update" : null, leadId]
     );
     if (decision === "acknowledge") {
       await connection.query(
-        "UPDATE leads SET assigned_to_user_id = NULL, assigned_department_id = NULL WHERE id = ? AND NOT EXISTS (SELECT 1 FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'sales' AND ended_at IS NULL)",
+        `UPDATE leads SET assigned_to_user_id = NULL, assigned_department_id = NULL, updated_at = ${KOLKATA_TIMESTAMP_SQL} WHERE id = ? AND NOT EXISTS (SELECT 1 FROM lead_assignments WHERE lead_id = ? AND assignment_type = 'sales' AND ended_at IS NULL)`,
         [leadId, leadId]
       );
     }
@@ -1354,9 +1357,9 @@ const setManagerLeadStatus = async (id, body, user, requestKey) => {
       `UPDATE leads SET status = ?, assigned_to_user_id = ?, assigned_department_id = ?,
        current_department_id = COALESCE(?, current_department_id), latest_remark = ?, needs_creator_review = 0,
        review_kind = NULL, held_from_status = ?,
-       finalized_at = CASE WHEN ? = 'Final' THEN NOW() ELSE finalized_at END,
-       cancelled_at = CASE WHEN ? = 'Cancelled' THEN NOW() ELSE cancelled_at END,
-       version = version + 1 WHERE id = ?`,
+       finalized_at = CASE WHEN ? = 'Final' THEN ${KOLKATA_TIMESTAMP_SQL} ELSE finalized_at END,
+       cancelled_at = CASE WHEN ? = 'Cancelled' THEN ${KOLKATA_TIMESTAMP_SQL} ELSE cancelled_at END,
+       updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`,
       [status, preservedSales?.user_id ?? null, preservedSales?.department_id ?? null, resumingSales ? preservedSales.department_id : null, remark, heldFromStatus, status, status, leadId]
     );
     await addActivity(connection, { leadId, actorId: user.id, type: final ? "manager_finalized" : "manager_status_changed", message: remark, metadata: { from: lead.status, to: status, heldFromStatus, ...(preservedSales ? { assignmentId: preservedSales.id } : {}), endedAssignmentIds }, requestKey });
@@ -1377,9 +1380,9 @@ const createSalesAssignment = async (connection, lead, employee, userId, instruc
   await connection.query(
     `UPDATE leads SET status = 'Follow-up', assigned_to_user_id = ?, assigned_department_id = ?, current_department_id = ?,
        intake_reviewed_by_user_id = IF(intake_review_status = 'pending', ?, intake_reviewed_by_user_id),
-       intake_reviewed_at = IF(intake_review_status = 'pending', CURRENT_TIMESTAMP, intake_reviewed_at),
+       intake_reviewed_at = IF(intake_review_status = 'pending', ${KOLKATA_TIMESTAMP_SQL}, intake_reviewed_at),
        intake_review_status = IF(intake_review_status = 'pending', 'reviewed', intake_review_status),
-       needs_creator_review = 0, review_kind = NULL, held_from_status = NULL, version = version + 1 WHERE id = ?`,
+       needs_creator_review = 0, review_kind = NULL, held_from_status = NULL, updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`,
     [employee.id, sales.id, sales.id, userId, lead.id]
   );
   if (lead.intake_review_status === "pending") await addActivity(connection, { leadId: lead.id, actorId: userId, type: "intake_reviewed", message: "Sales intake reviewed when assigning the lead.", metadata: { action: "assigned" }, requestKey: `${requestKey.slice(0, 48)}_intake_review` });
@@ -1394,7 +1397,7 @@ const markIntakeReviewed = async (id, user, requestKey) => {
   return withTransaction(async (connection) => {
     const lead = await lockLead(connection, leadId);
     if (lead.intake_review_status === "pending") {
-      await connection.query("UPDATE leads SET intake_review_status = 'reviewed', intake_reviewed_by_user_id = ?, intake_reviewed_at = CURRENT_TIMESTAMP, version = version + 1 WHERE id = ? AND intake_review_status = 'pending'", [user.id, leadId]);
+      await connection.query(`UPDATE leads SET intake_review_status = 'reviewed', intake_reviewed_by_user_id = ?, intake_reviewed_at = ${KOLKATA_TIMESTAMP_SQL}, updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ? AND intake_review_status = 'pending'`, [user.id, leadId]);
       await addActivity(connection, { leadId, actorId: user.id, type: "intake_reviewed", message: "Sales intake marked reviewed.", metadata: { action: "marked_reviewed" }, requestKey: `${requestKey.slice(0, 48)}_intake_review` });
     }
     return loadLeadDetail(connection, leadId);
@@ -1442,7 +1445,7 @@ const assignSalesLead = async (id, body, user, requestKey) => {
         await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId, assignmentId: schedule.assignment_id, actorId: user.id, type: "changed", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason: "Transferred to the newly assigned Sales employee.", manager: true, requestKey: `${requestKey}_schedule_transfer_${schedule.id}` });
         await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, scheduleId: schedule.id, type: "lead_schedule_changed", title: "Appointment assigned to you", message: `A pending ${schedule.action ? contactActionLabel(schedule.action) : "scheduled contact"} for ${lead.customer_name} on ${schedule.scheduled_date}${schedule.scheduled_time ? ` at ${String(schedule.scheduled_time).slice(0, 5)}` : ""} was transferred to your assignment.` });
       } else {
-        await connection.query("UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, schedule.id]);
+        await connection.query(`UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = ${KOLKATA_TIMESTAMP_SQL}, updated_by_user_id = ?, version = version + 1 WHERE id = ?`, [user.id, schedule.id]);
         await insertScheduleEvent(connection, { scheduleId: schedule.id, leadId, assignmentId: schedule.assignment_id, actorId: user.id, type: "cancelled", previousDate: schedule.scheduled_date, previousTime: schedule.scheduled_time, date: schedule.scheduled_date, time: schedule.scheduled_time, action: schedule.action, note: schedule.note, reason: scheduleReason, manager: true, requestKey: `${requestKey}_schedule_cancel_${schedule.id}` });
         if (schedule.assignment_id) {
           const [previousOwner] = await connection.query("SELECT user_id FROM lead_assignments WHERE id = ?", [schedule.assignment_id]);
@@ -1507,12 +1510,12 @@ const assignExecution = async (id, body, user, requestKey) => {
     if (canStart) {
       await connection.query(
         `UPDATE leads SET status='Working', current_department_id=?, assigned_to_user_id=NULL,
-         assigned_department_id=NULL, work_started_at=COALESCE(work_started_at,NOW()),
+         assigned_department_id=NULL, work_started_at=COALESCE(work_started_at,${KOLKATA_TIMESTAMP_SQL}),
          work_review_pending=0, work_review_submitted_at=NULL, needs_creator_review=0,
-         held_from_status=NULL, review_kind=NULL, version=version+1 WHERE id=?`, [employee.department_id, leadId]
+         held_from_status=NULL, review_kind=NULL, updated_at=${KOLKATA_TIMESTAMP_SQL}, version=version+1 WHERE id=?`, [employee.department_id, leadId]
       );
     } else {
-      await connection.query("UPDATE leads SET current_department_id=?, version=version+1 WHERE id=?", [employee.department_id, leadId]);
+      await connection.query(`UPDATE leads SET current_department_id=?, updated_at=${KOLKATA_TIMESTAMP_SQL}, version=version+1 WHERE id=?`, [employee.department_id, leadId]);
     }
     await addActivity(connection, { leadId, actorId: user.id, type: canStart ? "execution_started" : "execution_assignments_added", message: `${canStart ? "Execution started" : "Execution assigned"} to ${employee.full_name}.`, metadata: { assignmentId, assigneeId: employee.id, assigneeName: employee.full_name }, requestKey });
     await notify(connection, { recipientId: employee.id, actorId: user.id, leadId, assignmentId, type: "lead_execution_assigned", title: "Execution work assigned", message: "Execution work is assigned to you." });
@@ -1535,15 +1538,15 @@ const reviewExecutionAssignment = async (id, assignmentIdValue, body, user, requ
     const status = decision === "approve" ? "approved" : "rework_requested";
     const message = remark || (decision === "rework" ? "Instructions for reassignment." : "Submission acknowledged by manager.");
     await connection.query(
-      `UPDATE lead_assignments SET work_status=?, reviewed_at=NOW(), reviewed_by_user_id=?, review_instruction=?,
-       ended_at=CASE WHEN ? = 'approved' THEN NOW() ELSE ended_at END,
+      `UPDATE lead_assignments SET work_status=?, reviewed_at=${KOLKATA_TIMESTAMP_SQL}, reviewed_by_user_id=?, review_instruction=?,
+       ended_at=CASE WHEN ? = 'approved' THEN ${KOLKATA_TIMESTAMP_SQL} ELSE ended_at END,
        ended_reason=CASE WHEN ? = 'approved' THEN ? ELSE ended_reason END
        WHERE id=?`,
       [status, user.id, decision === "rework" ? remark : null, status, status, decision === "approve" ? "Acknowledged by manager." : null, assignmentId]
     );
     await addAssignmentEvent(connection, { assignmentId, leadId, actorId: user.id, type: status, message, requestKey });
     await addActivity(connection, { leadId, actorId: user.id, type: decision === "approve" ? "execution_assignment_approved" : "execution_assignment_rework_requested", message, metadata: { assignmentId }, requestKey });
-    await connection.query("UPDATE leads SET version=version+1 WHERE id=?", [leadId]);
+    await connection.query(`UPDATE leads SET updated_at=${KOLKATA_TIMESTAMP_SQL}, version=version+1 WHERE id=?`, [leadId]);
     await notify(connection, { recipientId: assignment.user_id, actorId: user.id, leadId, assignmentId, type: decision === "rework" ? "lead_work_returned" : "lead_work_approved", title: decision === "rework" ? "Work needs another update" : "Work approved", message });
     return loadLeadDetail(connection, leadId);
   });
@@ -1573,15 +1576,15 @@ const completeLead = async (id, body, user, requestKey) => {
       await notify(connection, { recipientId: assignment.user_id, actorId: user.id, leadId, assignmentId: assignment.id, type: "lead_completed", title: "Lead completed", message: "The manager completed this lead." });
     }
     await connection.query(
-      `UPDATE leads SET status = 'Completed', completed_at = NOW(), completed_by_user_id = ?,
+      `UPDATE leads SET status = 'Completed', completed_at = ${KOLKATA_TIMESTAMP_SQL}, completed_by_user_id = ?,
        assigned_to_user_id = NULL, assigned_department_id = NULL, work_review_pending = 0,
        needs_creator_review = 0, review_kind = NULL,
-       latest_remark = ?, version = version + 1 WHERE id = ?`, [user.id, remark, leadId]
+       latest_remark = ?, updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [user.id, remark, leadId]
     );
     // This is a system resolution, not an individual manager acknowledgement.
     await connection.query(
       `UPDATE lead_sales_followup_events
-       SET review_closed_at = NOW(), review_close_reason = 'lead_completed'
+       SET review_closed_at = ${KOLKATA_TIMESTAMP_SQL}, review_close_reason = 'lead_completed'
        WHERE lead_id = ? AND manager_acknowledged_at IS NULL AND review_close_reason IS NULL
          AND event_type IN ('created','changed','outcome')`, [leadId]
     );
@@ -1649,12 +1652,12 @@ const validateScheduleDateTime = (date, time) => {
 const insertScheduleEvent = async (connection, values) => {
   const [result] = await connection.query(
     `INSERT INTO lead_sales_followup_events
-      (schedule_id, lead_id, assignment_id, actor_user_id, event_type, previous_date, previous_time, previous_action,
-       new_date, new_time, action, note, reason, outcome, manager_acknowledged_by_user_id, manager_acknowledged_at, request_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (schedule_id, lead_id, assignment_id, actor_user_id, event_type, previous_date, previous_time, previous_action,
+       new_date, new_time, action, note, reason, outcome, manager_acknowledged_by_user_id, manager_acknowledged_at, request_key, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${values.manager ? KOLKATA_TIMESTAMP_SQL : "NULL"}, ?, ${KOLKATA_TIMESTAMP_SQL})`,
     [values.scheduleId, values.leadId, values.assignmentId, values.actorId, values.type, values.previousDate || null, values.previousTime || null,
       values.previousAction ?? null, values.date || null, values.time || null, values.action || null, values.note || null, values.reason || null, values.outcome || null,
-      values.manager ? values.actorId : null, values.manager ? new Date() : null, values.requestKey]
+      values.manager ? values.actorId : null, values.requestKey]
   );
   return Number(result.insertId);
 };
@@ -1719,7 +1722,7 @@ const selectScheduleMethod = async (leadIdValue, scheduleIdValue, body, user, as
     const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId, actorId: user.id, type: "changed", previousDate: String(current.scheduled_date).slice(0, 10), previousTime: current.scheduled_time, date: String(current.scheduled_date).slice(0, 10), time: current.scheduled_time, action, previousAction: current.action || "undecided", note: current.note, requestKey });
     await addActivity(connection, { leadId, actorId: user.id, type: "schedule_method_changed", message: `Communication method changed from ${current.action === "call" ? "Call" : current.action === "visit" ? "Visit" : "Not selected"} to ${contactActionLabel(action)}.`, metadata: { assignmentId, scheduleId, oldValue: current.action || null, newValue: action }, requestKey: `${requestKey}_activity` });
     await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: "lead_schedule_review", message: `${user.full_name || "A Sales employee"} selected ${contactActionLabel(action)} for the scheduled contact on ${String(current.scheduled_date).slice(0, 10)}.` });
-    await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
+    await connection.query(`UPDATE leads SET updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [leadId]);
     return { lead: employeeLeadView(await loadLeadDetail(connection, leadId), user.id), schedules: await loadLeadSchedules(connection, leadId, [assignmentId]) };
   });
 };
@@ -1760,7 +1763,7 @@ const scheduleLeadFollowup = async (leadIdValue, body, user, assignmentIdValue, 
       if (methodChanged) await addActivity(connection, { leadId, actorId: user.id, type: "schedule_method_changed", message: `Communication method changed to ${contactActionLabel(action)}.`, metadata: { assignmentId: assignment?.id || null, scheduleId, oldValue: current.action || null, newValue: action }, requestKey: `${requestKey}_method` });
       await insertScheduleNotice(connection, { lead, assignment, actorId: Number(user.id), actorRole: user.role, scheduleId, scheduleEventId: eventId, type: employeeActor ? "lead_schedule_review" : "lead_schedule_changed", message: `${user.full_name || "A user"} changed the scheduled date for ${lead.customer_name} to ${dateTime.date}${dateTime.time ? ` at ${dateTime.time}` : ""}${reason ? `. Reason: ${reason}` : ""}.` });
     }
-    await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
+    await connection.query(`UPDATE leads SET updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [leadId]);
     const updated = await loadLeadDetail(connection, leadId);
     return { lead: employeeActor ? employeeLeadView(updated, user.id) : updated, schedules: await loadLeadSchedules(connection, leadId, employeeActor ? [assignment.id] : undefined) };
   });
@@ -1778,9 +1781,9 @@ const completeSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, a
     const expectedVersion = Number(body.expectedVersion);
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw new policy.LeadError("This appointment changed. Refresh before recording the outcome.", 409, "STALE_SCHEDULE");
     if (Number(expectedVersion) !== Number(current.version)) throw new policy.LeadError("This appointment changed. Refresh before recording the outcome.", 409, "STALE_SCHEDULE");
-    await connection.query("UPDATE lead_sales_followups SET status = 'completed', completed_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, scheduleId]);
+    await connection.query(`UPDATE lead_sales_followups SET status = 'completed', completed_at = ${KOLKATA_TIMESTAMP_SQL}, updated_by_user_id = ?, version = version + 1 WHERE id = ?`, [user.id, scheduleId]);
     const eventId = await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: assignment.id, actorId: user.id, type: "outcome", previousDate: current.scheduled_date, previousTime: current.scheduled_time, date: current.scheduled_date, time: current.scheduled_time, action: current.action, note: current.note, outcome, requestKey });
-    await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
+    await connection.query(`UPDATE leads SET updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [leadId]);
     await notify(connection, { recipientId: lead.created_by_user_id, actorId: user.id, leadId, assignmentId: assignment.id, scheduleId, scheduleEventId: eventId, type: "lead_schedule_review", title: "Contact outcome needs acknowledgement", message: `${user.full_name || "An employee"} recorded a follow-up outcome for ${lead.customer_name}: ${outcome}` });
     return { lead: employeeLeadView(await loadLeadDetail(connection, leadId), user.id), schedules: await loadLeadSchedules(connection, leadId, [assignment.id]) };
   });
@@ -1795,9 +1798,9 @@ const cancelSalesFollowup = async (leadIdValue, scheduleIdValue, body, user, req
     const current = rows[0];
     if (!current || current.status !== "pending") throw new policy.LeadError("This appointment is no longer pending.", 409, "STALE_SCHEDULE");
     if (Number(body.expectedVersion) !== Number(current.version)) throw new policy.LeadError("This appointment changed. Refresh before cancelling.", 409, "STALE_SCHEDULE");
-    await connection.query("UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = NOW(), updated_by_user_id = ?, version = version + 1 WHERE id = ?", [user.id, scheduleId]);
+    await connection.query(`UPDATE lead_sales_followups SET status = 'cancelled', cancelled_at = ${KOLKATA_TIMESTAMP_SQL}, updated_by_user_id = ?, version = version + 1 WHERE id = ?`, [user.id, scheduleId]);
     await insertScheduleEvent(connection, { scheduleId, leadId, assignmentId: current.assignment_id, actorId: user.id, type: "cancelled", previousDate: current.scheduled_date, previousTime: current.scheduled_time, date: current.scheduled_date, time: current.scheduled_time, action: current.action, note: current.note, reason, manager: true, requestKey });
-    await connection.query("UPDATE leads SET version = version + 1 WHERE id = ?", [leadId]);
+    await connection.query(`UPDATE leads SET updated_at = ${KOLKATA_TIMESTAMP_SQL}, version = version + 1 WHERE id = ?`, [leadId]);
     if (current.assignment_id) {
       const [owner] = await connection.query("SELECT user_id FROM lead_assignments WHERE id = ?", [current.assignment_id]);
       if (owner.length) await notify(connection, { recipientId: owner[0].user_id, actorId: user.id, leadId, assignmentId: current.assignment_id, scheduleId, type: "lead_schedule_cancelled", title: "Appointment cancelled", message: `The manager cancelled the appointment for ${lead.customer_name}. Reason: ${reason}` });
@@ -1815,7 +1818,7 @@ const acknowledgeSalesFollowupEvent = async (leadIdValue, eventIdValue, user, re
     // requests refetch that state without changing its reason or actor.
     if (lead.status === "Completed" || rows[0].manager_acknowledged_at || rows[0].review_close_reason) return loadLeadDetail(connection, leadId);
     await ensureUnusedScheduleRequest(connection, requestKey);
-    await connection.query("UPDATE lead_sales_followup_events SET manager_acknowledged_by_user_id = ?, manager_acknowledged_at = NOW() WHERE id = ? AND manager_acknowledged_at IS NULL", [user.id, eventId]);
+    await connection.query(`UPDATE lead_sales_followup_events SET manager_acknowledged_by_user_id = ?, manager_acknowledged_at = ${KOLKATA_TIMESTAMP_SQL} WHERE id = ? AND manager_acknowledged_at IS NULL`, [user.id, eventId]);
     // Only resolve the manager notification carrying this event and schedule
     // pair. Reading another notification or reviewing a sibling event cannot
     // clear it.
@@ -1891,4 +1894,5 @@ module.exports = {
   reviewExecutionAssignment,
   completeLead, deleteLead,
   listSalesSchedules, getLeadSchedules, scheduleLeadFollowup, selectScheduleMethod, completeSalesFollowup, cancelSalesFollowup, acknowledgeSalesFollowupEvent,
+  KOLKATA_TIMESTAMP_SQL,
 };

@@ -49,6 +49,11 @@ test("unassigned creation without first contact uses backend date and inserts no
   assert.equal(f.calls.some((c) => c.sql.startsWith("INSERT INTO lead_sales_followups")), false);
   const insert = f.calls.find((c) => c.sql.startsWith("INSERT INTO leads"));
   assert.equal(insert.params[18], null);
+  assert.match(insert.params[24], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  assert.equal(insert.params[25], insert.params[24], "creation and update timestamps share the same Kolkata wall clock");
+  const createdActivity = f.calls.find((call) => call.sql.startsWith("INSERT INTO lead_activities"));
+  assert.match(createdActivity.sql, /created_at\)/);
+  assert.match(createdActivity.sql, /DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
   const createdAt = new Date(`${insert.params[24].replace(" ", "T")}Z`);
   assert.equal(insert.params[15], policy.todayInKolkata(createdAt));
   assert.equal(f.committed(), true);
@@ -114,6 +119,7 @@ test("marking intake reviewed leaves a lead unassigned and writes the intake aud
   await f.service.markIntakeReviewed(25, manager, "mark_reviewed_123");
   const update = f.calls.find((call) => call.sql.startsWith("UPDATE leads SET intake_review_status"));
   assert.ok(update, JSON.stringify(f.calls.map((call) => call.sql)));
+  assert.match(update.sql, /DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
   assert.deepEqual(update.params, [1, 25]);
   const event = f.calls.find((call) => call.params[2] === "intake_reviewed");
   assert.equal(event.params[1], 1);
@@ -142,6 +148,8 @@ test("manager creates a date-only contact schedule without assigning the new lea
   assert.equal(lead.status, "Pending", "scheduling does not create another lifecycle stage");
   assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO lead_assignments")).length, 0);
   const event = f.calls.find((c) => c.sql.includes("INSERT INTO lead_sales_followup_events"));
+  assert.match(event.sql, /created_at\)/);
+  assert.match(event.sql, /DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
   assert.equal(event.params[1], 25);
   assert.equal(event.params[14], 1, "manager schedule events are acknowledged without work-review changes");
   assert.equal(f.calls.filter((c) => c.sql.includes("INSERT INTO notifications")).length, 0);

@@ -108,7 +108,7 @@ const makeHarness = ({ status = "Final", assignments = [], employees = [] } = {}
       assignment.review_instruction = null;
       return [{ affectedRows: 1 }];
     }
-    if (sql.startsWith("UPDATE lead_assignments SET work_status = ?, reviewed_at = NOW()")) {
+    if (sql.startsWith("UPDATE lead_assignments SET work_status = ?, reviewed_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 330 MINUTE)")) {
       const assignment = findAssignment(params[3]);
       assignment.work_status = params[0];
       assignment.reviewed_by_user_id = Number(params[1]);
@@ -140,7 +140,7 @@ const makeHarness = ({ status = "Final", assignments = [], employees = [] } = {}
       assignment.work_status = "ended";
       return [{ affectedRows: 1 }];
     }
-    if (sql.startsWith("UPDATE lead_assignments SET ended_at = NOW()")) {
+    if (sql.startsWith("UPDATE lead_assignments SET ended_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 330 MINUTE)")) {
       const assignment = findAssignment(params[1]);
       assignment.ended_at = new Date();
       assignment.ended_reason = params[0];
@@ -288,12 +288,30 @@ test("completion rejects leads without approved execution and leads with active 
   await assert.rejects(unresolvedHistory.service.completeLead("25", { completionRemark: "Done" }, manager, "complete_unresolved"), { code: "ASSIGNMENTS_UNRESOLVED" });
 });
 
+test("Lead completion persists Kolkata workflow timestamps without relying on the MySQL session timezone", async () => {
+  const employee = executionEmployee(2, "Employee One");
+  const harness = makeHarness({ status: "Final", employees: [employee] });
+  const assigned = await harness.service.assignExecution("25", { employeeId: employee.id }, manager, "assign_for_timestamp_completion");
+  const assignmentId = assigned.assignments[0].id;
+  assert.ok(harness.calls.some((call) => /work_started_at=COALESCE\(work_started_at,DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)\)/.test(call.sql)));
+  await harness.service.submitEmployeeUpdate("25", { remark: "Work is complete." }, { id: employee.id, role: "employee", full_name: employee.full_name }, assignmentId, "submit_for_timestamp_completion");
+  const approved = await harness.service.reviewExecutionAssignment("25", assignmentId, { decision: "approve", expectedVersion: harness.lead.version }, manager, "approve_for_timestamp_completion");
+  assert.equal(approved.assignments[0].workStatus, "approved");
+  await harness.service.completeLead("25", { completionRemark: "Completed." }, manager, "complete_timestamp_workflow");
+  const completionWrite = harness.calls.find((call) => call.sql.includes("UPDATE leads SET status = 'Completed'"));
+  assert.match(completionWrite.sql, /completed_at = DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
+  assert.match(completionWrite.sql, /updated_at = DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
+});
+
 test("Sales assignments are sequential and an acknowledged update approves and closes the assignment", async () => {
   const sunny = salesEmployee(2, "Sunny");
   const manisha = salesEmployee(3, "Manisha");
   const harness = makeHarness({ status: "Pending", employees: [sunny, manisha] });
 
   const first = await harness.service.assignSalesLead("25", { assigneeId: sunny.id, instruction: "Call about the estimate." }, manager, "assign_sunny_001");
+  const assignmentInsert = harness.calls.find((call) => call.sql.includes("INSERT INTO lead_assignments")).sql;
+  assert.match(assignmentInsert, /started_at\)/);
+  assert.match(assignmentInsert, /DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
   const sunnyAssignment = first.assignments.find((assignment) => assignment.userId === sunny.id);
   assert.equal(first.status, "Follow-up");
   assert.equal(first.assignments.filter((assignment) => !assignment.endedAt).length, 1);
@@ -305,10 +323,13 @@ test("Sales assignments are sequential and an acknowledged update approves and c
   assert.equal(harness.history.length, 1);
 
   await harness.service.submitEmployeeUpdate("25", { remark: "Customer is ready to proceed." }, { id: sunny.id, role: "employee" }, sunnyAssignment.id, "sunny_submit_01");
+  assert.ok(harness.calls.some((call) => /submitted_at = DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/.test(call.sql)));
   const submission = harness.activities.find((item) => item.event_type === "employee_update_submitted");
   const approved = await harness.service.reviewEmployeeUpdate("25", sunnyAssignment.id, {
     decision: "acknowledge", expectedVersion: harness.lead.version, updateActivityId: submission.id,
   }, manager, "sunny_approve_01");
+  assert.ok(harness.calls.some((call) => /reviewed_at = DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/.test(call.sql)));
+  assert.ok(harness.calls.some((call) => /ended_at = DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/.test(call.sql)));
   const approvedSunny = approved.assignments.find((assignment) => assignment.id === sunnyAssignment.id);
   assert.equal(approvedSunny.workStatus, "approved");
   assert.ok(approvedSunny.endedAt);
@@ -385,6 +406,9 @@ test("cancelling an active Sales lead ends the assignment, preserves history, an
   const assignmentId = assigned.assignments[0].id;
 
   const cancelled = await harness.service.setManagerLeadStatus("25", { status: "Cancelled", remark: "Customer withdrew the request." }, manager, "cancel_sales_lead");
+  const statusWrite = harness.calls.find((call) => call.sql.includes("finalized_at = CASE"));
+  assert.match(statusWrite.sql, /cancelled_at = CASE WHEN \? = 'Cancelled' THEN DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
+  assert.match(statusWrite.sql, /updated_at = DATE_ADD\(UTC_TIMESTAMP\(3\), INTERVAL 330 MINUTE\)/);
   assert.equal(cancelled.status, "Cancelled");
   assert.equal(cancelled.assignments.find((assignment) => assignment.id === assignmentId).workStatus, "ended");
   assert.ok(cancelled.assignments.find((assignment) => assignment.id === assignmentId).endedAt);

@@ -57,6 +57,16 @@ export function timestampKolkataDate(value: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: LEAD_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(parsed);
 }
 
+// leads.created_at is written as a Kolkata wall-clock DATETIME. For other
+// timezone-naive DATETIME fields, display only the stored calendar component;
+// never apply an assumed UTC/IST offset to a value without a zone.
+export function leadTimestampCalendarDate(value: string | null | undefined): string {
+  if (!value) return "";
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?$/.exec(value);
+  if (match) return match[1];
+  return timestampKolkataDate(value);
+}
+
 export function leadDateRange(start: string | null, end: string | null): string {
   if (!start || !end) return "Not recorded";
   const startDate = formatLeadDate(start);

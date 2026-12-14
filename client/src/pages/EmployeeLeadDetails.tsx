@@ -5,7 +5,7 @@ import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayou
 import { getMyLead, saveEmployeeProgressRemark, submitEmployeeLeadUpdate } from "../services/leadService";
 import type { Lead } from "../types/lead";
 import { getCurrentUser, getInitials } from "../utils/authStorage";
-import { formatLeadAge, formatLeadDate, formatLeadTimestamp, timestampKolkataDate } from "../utils/leadDates";
+import { formatLeadAge, formatLeadDate, formatLeadTimestamp, leadTimestampCalendarDate as timestampKolkataDate } from "../utils/leadDates";
 import { leadSourceText } from "../utils/leadSource";
 import SalesFollowUpPanel from "../components/leads/SalesFollowUpPanel";
 import LeadActivityTimeline from "../components/leads/LeadActivityTimeline";

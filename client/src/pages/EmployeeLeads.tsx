@@ -11,7 +11,7 @@ import { listMyAssignmentHistory, listMyCreatedLeads, listMyLeads } from "../ser
 import type { EmployeeCreatedLeadResponse, EmployeeLeadListQuery, EmployeeLeadListResponse, EmployeeLeadListRow } from "../types/lead";
 import { CreateLeadDialog } from "./Leads";
 import { getCurrentUser, getInitials } from "../utils/authStorage";
-import { formatLeadAge, formatLeadDate, timestampKolkataDate } from "../utils/leadDates";
+import { formatLeadAge, formatLeadDate, leadTimestampCalendarDate as timestampKolkataDate } from "../utils/leadDates";
 import { readRouteListState, saveRouteListState } from "../utils/routeListState";
 
 type LeadsTab = "current" | "history" | "created";

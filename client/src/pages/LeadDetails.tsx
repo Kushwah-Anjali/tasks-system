@@ -10,7 +10,7 @@ import LeadActivityTimeline from "../components/leads/LeadActivityTimeline";
 import SalesFollowUpPanel from "../components/leads/SalesFollowUpPanel";
 import { assignExecution, assignSalesLead, completeLead, deleteLead, getExecutionAssignees, getLead, getSalesAssignees, reviewExecutionAssignment, updateBusinessDetails, setManagerLeadStatus, reviewEmployeeLeadUpdate, returnFinalToSales, markLeadIntakeReviewed } from "../services/leadService";
 import type { Assignee, Lead, LeadStatus } from "../types/lead";
-import { formatLeadAge, formatLeadDate, formatLeadTimestamp, leadDateRange, timestampKolkataDate, todayInKolkata } from "../utils/leadDates";
+import { formatLeadAge, formatLeadDate, formatLeadTimestamp, leadDateRange, leadTimestampCalendarDate as timestampKolkataDate, todayInKolkata } from "../utils/leadDates";
 import { getCurrentUser } from "../utils/authStorage";
 import { safeMutationErrorMessage } from "../utils/resultDialog";
 import { leadSourceText } from "../utils/leadSource";

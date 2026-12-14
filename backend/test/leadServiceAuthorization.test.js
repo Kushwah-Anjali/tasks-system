@@ -453,7 +453,7 @@ test("a Department Manager in Sales selects a method with the existing assignmen
     if (sql.startsWith("UPDATE lead_sales_followups SET action =")) { schedule.action = params[0]; schedule.version++; return { affectedRows: 1 }; }
     if (sql.includes("INSERT INTO lead_sales_followup_events")) return { insertId: 90 };
     if (sql.startsWith("INSERT INTO lead_activities")) return { insertId: 91 };
-    if (sql.startsWith("UPDATE leads SET version = version + 1")) return { affectedRows: 1 };
+    if (sql.startsWith("UPDATE leads SET") && sql.includes("version = version + 1")) return { affectedRows: 1 };
     if (sql.includes("SELECT role FROM users")) return [{ role: "manager" }];
     if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ ...leadRow }];
     if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [{ ...assignment }];
@@ -491,7 +491,7 @@ test("Sales schedule completion succeeds with the current version and rejects st
     if (sql.startsWith("UPDATE lead_sales_followups SET status = 'completed'")) { schedule.status = "completed"; schedule.version++; return { affectedRows: 1 }; }
     if (sql.includes("INSERT INTO lead_sales_followup_events")) return { insertId: 92 };
     if (sql.startsWith("INSERT INTO notifications")) return { insertId: 93 };
-    if (sql.startsWith("UPDATE leads SET version = version + 1")) return { affectedRows: 1 };
+    if (sql.startsWith("UPDATE leads SET") && sql.includes("version = version + 1")) return { affectedRows: 1 };
     if (sql.includes("SELECT role FROM users")) return [{ role: "employee" }];
     if (sql.includes("WHERE l.id = ? LIMIT 1")) return [{ ...leadRow }];
     if (sql.includes("FROM lead_assignments a INNER JOIN users")) return [{ ...assignment }];
