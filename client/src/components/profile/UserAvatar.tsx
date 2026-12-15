@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { getAvatarPresetImage } from "../../utils/avatarPresets";
+import { requestProfileRefresh } from "../../services/profileService";
 
 interface UserAvatarProps {
   userId: number;
@@ -23,5 +24,5 @@ export default function UserAvatar({ userId, name, presetId, photoUrl, size = 40
     role={decorative ? undefined : "img"}
     className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 font-semibold text-slate-600 ${className}`}
     style={{ width: size, height: size, minWidth: size, minHeight: size }}
-  >{image ? <img src={image} alt="" className="h-full w-full rounded-full object-cover" onError={() => setFailedImage(image)} /> : <span className="text-xs" aria-hidden="true">{initials(name)}</span>}</span>;
+  >{image ? <img src={image} alt="" className="h-full w-full rounded-full object-cover" onError={() => { if (photoUrl && image === photoUrl) requestProfileRefresh(); setFailedImage(image); }} /> : <span className="text-xs" aria-hidden="true">{initials(name)}</span>}</span>;
 }
