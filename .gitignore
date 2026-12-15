@@ -5,6 +5,7 @@ backend/node_modules/
 # Environment variables
 backend/.env
 client/.env
+artifacts/
 
 # Build output
 client/dist/
@@ -24,3 +25,4 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+

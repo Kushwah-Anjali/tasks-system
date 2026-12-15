@@ -27,7 +27,7 @@ const RELEASE_SCHEMA = {
     "task_events", "task_submission_rounds", "user_reporting_relationships", "user_role_reporting_events",
     "leads", "lead_assignments", "lead_activities", "lead_assignment_events", "lead_sales_followups", "lead_sales_followup_events",
     "lead_mobile_mutex", "lead_customer_mobiles",
-    "daily_expenses", "daily_expense_versions", "daily_expense_events", "daily_expense_receipts",
+    "daily_expenses", "daily_expense_versions", "daily_expense_events", "daily_expense_receipts", "profile_photo_cleanup",
   ],
   columns: [
     ["users", "can_manage_team_attendance"], ["users", "can_review_team_expenses"], ["users", "can_add_team_employees"],
@@ -47,7 +47,7 @@ const RELEASE_SCHEMA = {
     ["daily_expense_versions", "expense_id"], ["daily_expense_versions", "version_number"], ["daily_expense_versions", "actor_user_id"],
     ["daily_expense_events", "expense_id"], ["daily_expense_events", "actor_user_id"], ["daily_expense_events", "action"], ["daily_expense_events", "created_at"],
     ["daily_expense_receipts", "expense_id"], ["daily_expense_receipts", "uploaded_by_user_id"], ["daily_expense_receipts", "contents"],
-    ["users", "avatar_preset_id"],
+    ["users", "avatar_preset_id"], ["users", "profile_photo_key"], ["users", "profile_photo_content_type"], ["users", "profile_photo_size"], ["users", "profile_photo_updated_at"],
     ["leads", "customer_alternate_phone"], ["leads", "suryamitra"], ["leads", "lead_type"], ["leads", "held_from_status"],
     ["leads", "source_detail"], ["leads", "source_team_member_user_id"], ["leads", "source_schema_version"],
     ["lead_assignments", "work_status"], ["lead_assignments", "latest_update"], ["lead_assignments", "submitted_at"],
