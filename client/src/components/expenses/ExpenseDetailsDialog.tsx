@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { ExpenseDetail } from "../../services/expenseService";
+import ExpenseReceiptGallery from "./ExpenseReceiptGallery";
 import TableScroll from "../ui/TableScroll";
 import { formatBusinessDate, formatBusinessTimestamp } from "../../utils/businessDateTime";
 import { expenseStatusLabel } from "../../utils/expenseStatus";
@@ -20,6 +22,7 @@ interface ExpenseDetailsDialogProps {
 }
 
 export default function ExpenseDetailsDialog({ detail, loading, onClose }: ExpenseDetailsDialogProps) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   if (!detail && !loading) return null;
 
   const approvedBy = detail?.events.filter((event) => event.action === "approve").map((event) => event.actor_name).filter(Boolean) || [];
@@ -49,10 +52,11 @@ export default function ExpenseDetailsDialog({ detail, loading, onClose }: Expen
           {detail.status === "returned" && <p className="sm:col-span-2 break-words"><strong>Correction instructions:</strong> {returnInstruction || "Review the returned claim and make the requested correction."}</p>}
         </div>
 
-        <details className="mt-4 rounded-xl border border-slate-200">
+        <ExpenseReceiptGallery receipts={detail.receipts || []} />
+        <details className="mt-4 rounded-xl border border-slate-200" onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-800">View History</summary>
           <div className="border-t border-slate-200 p-3">
-            {detail.receipt && <p className="mb-3 text-sm"><a href={`/api/expenses/receipts/${detail.receipt.id}`} className="font-semibold text-blue-700 underline">Download existing attachment</a></p>}
+            {historyOpen && detail.versions.filter((version) => version.version_number !== detail.current_version && version.receipts?.length).map((version) => <ExpenseReceiptGallery key={version.version_number} receipts={version.receipts} title={`Earlier submission receipts`} />)}
             {detail.events.length === 0 ? <p className="text-sm text-slate-600">No history is available.</p> : <TableScroll label="Expense event history" className="rounded-lg border border-slate-200">
               <table className="w-full min-w-[520px] text-left text-sm">
                 <thead className="bg-slate-50"><tr><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Date and Time</th><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Person</th><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Action</th><th scope="col" className="sticky top-0 z-20 bg-slate-50 px-2 py-2">Comment</th></tr></thead>

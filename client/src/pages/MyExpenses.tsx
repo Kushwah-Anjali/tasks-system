@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Swal from "sweetalert2";
 import { Link, useSearchParams } from "react-router-dom";
 import DashboardLayout from "../components/layout/DashboardLayout";
 import EmployeeDashboardLayout from "../components/layout/EmployeeDashboardLayout";
 import ExpenseTable from "../components/expenses/ExpenseTable";
 import ExpenseDetailsDialog from "../components/expenses/ExpenseDetailsDialog";
+import ExpenseReceiptDraft from "../components/expenses/ExpenseReceiptDraft";
+import ExpenseReceiptGallery from "../components/expenses/ExpenseReceiptGallery";
 import TeamExpenseHistory from "../components/expenses/TeamExpenseHistory";
-import { deleteExpense, getExpense, getExpenseQueue, getExpenseTeamMembers, getReviewerPermissionAlerts, resubmitExpense, reviewExpense, submitExpense, type ExpenseDetail, type ExpenseInput, type ExpensePerson, type ExpenseRow } from "../services/expenseService";
+import { deleteExpense, getExpense, getExpenseQueue, getExpenseTeamMembers, getReviewerPermissionAlerts, resubmitExpense, reviewExpense, submitExpense, type ExpenseDetail, type ExpenseInput, type ExpensePerson, type ExpenseReceipt, type ExpenseReceiptKeepRef, type ExpenseRow } from "../services/expenseService";
 import { businessDateISO, formatBusinessDate } from "../utils/businessDateTime";
 import { safeResultMessage, showResultDialog } from "../utils/resultDialog";
 import { getInitials } from "../utils/authStorage";
@@ -60,6 +62,15 @@ export default function MyExpenses({ managementOnly = false }: { managementOnly?
   const [entry, setEntry] = useState<ExpenseInput>(blankEntry);
   const [fieldErrors, setFieldErrors] = useState<ExpenseFieldErrors>({});
   const [correctingId, setCorrectingId] = useState<number | null>(null);
+  const [keptReceipts, setKeptReceipts] = useState<ExpenseReceipt[]>([]);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [selectingReceipts, setSelectingReceipts] = useState(false);
+  const selectingReceiptsRef = useRef(false);
+  const [receiptError, setReceiptError] = useState("");
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [correctionLoading, setCorrectionLoading] = useState(false);
+  const deviceFilesRef = useRef<HTMLInputElement>(null);
+  const cameraFileRef = useRef<HTMLInputElement>(null);
   const [detail, setDetail] = useState<ExpenseDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const detailRequestRef = useRef(0);
@@ -120,12 +131,69 @@ export default function MyExpenses({ managementOnly = false }: { managementOnly?
 
   const closeDetails = () => { detailRequestRef.current += 1; setDetail(null); setDetailLoading(false); };
 
-  const beginCorrection = (row: ExpenseRow) => {
-    setCorrectingId(row.id);
-    setEntry({ expenseDate: String(row.expense_date).slice(0, 10), workDescription: row.work_description, kilometres: String(row.kilometres), fuelAmount: String(row.fuel_amount), otherAmount: String(row.other_amount), otherExplanation: row.other_explanation || "" });
-    setFieldErrors({});
-    setView("add");
+  const beginCorrection = async (row: ExpenseRow) => {
+    if (correctionLoading || savingRef.current) return;
+    setCorrectionLoading(true);
+    try {
+      const current = await getExpense(row.id);
+      setCorrectingId(row.id);
+      setEntry({ expenseDate: String(row.expense_date).slice(0, 10), workDescription: row.work_description, kilometres: String(row.kilometres), fuelAmount: String(row.fuel_amount), otherAmount: String(row.other_amount), otherExplanation: row.other_explanation || "" });
+      setKeptReceipts(current.receipts || []);
+      setSelectedFiles([]);
+      setReceiptError("");
+      setFieldErrors({});
+      setView("add");
+    } catch (cause) {
+      await showResultDialog({ icon: "error", title: "Unable to open correction", message: errorText(cause, "Refresh the expense and try again.") });
+    } finally { setCorrectionLoading(false); }
   };
+
+  const selectReceiptFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    if (selectingReceiptsRef.current) { event.target.value = ""; return; }
+    const incoming = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!incoming.length) return;
+    selectingReceiptsRef.current = true;
+    setSelectingReceipts(true);
+    try {
+    setReceiptError("");
+    const accepted: Array<{ key: string; fallback: string; file: File }> = [];
+    const errors: string[] = [];
+    for (const file of incoming) {
+      if (file.size > 5 * 1024 * 1024) { errors.push(`${file.name}: larger than 5 MB.`); continue; }
+      if (!(["image/jpeg", "image/png", "image/webp"].includes(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name))) { errors.push(`${file.name}: choose JPEG, PNG, or WebP.`); continue; }
+      const fallback = `${file.name.toLowerCase()}|${file.size}|${file.lastModified}`;
+      let key = fallback;
+      try { key = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))).map((byte) => byte.toString(16).padStart(2, "0")).join(""); } catch { /* The backend also rejects byte-identical duplicates. */ }
+      if (accepted.some((item) => item.key === key || item.fallback === fallback)) errors.push(`${file.name}: already selected.`);
+      else accepted.push({ key, fallback, file });
+    }
+    const existing = new Set<string>();
+    for (const file of selectedFiles) {
+      const fallback = `${file.name.toLowerCase()}|${file.size}|${file.lastModified}`;
+      existing.add(fallback);
+      try { existing.add(Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))).map((byte) => byte.toString(16).padStart(2, "0")).join("")); } catch { /* Fall back to file metadata when subtle crypto is unavailable. */ }
+    }
+    const next = [...selectedFiles];
+    for (const { key, fallback, file } of accepted) {
+      if (existing.has(key) || existing.has(fallback) || next.some((item) => item.name.toLowerCase() === file.name.toLowerCase() && item.size === file.size && item.lastModified === file.lastModified)) {
+        errors.push(`${file.name}: already selected.`);
+        continue;
+      }
+      if (keptReceipts.length + next.length >= 3) { errors.push("An expense can include no more than three receipts."); break; }
+      next.push(file);
+      existing.add(key);
+      existing.add(fallback);
+    }
+    setSelectedFiles(next);
+    if (errors.length) setReceiptError(errors.join(" "));
+    } finally {
+      selectingReceiptsRef.current = false;
+      setSelectingReceipts(false);
+    }
+  };
+
+  const removeKeptReceipt = (receipt: ExpenseReceipt) => setKeptReceipts((current) => current.filter((item) => !(item.id === receipt.id && item.kind === receipt.kind)));
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -135,11 +203,20 @@ export default function MyExpenses({ managementOnly = false }: { managementOnly?
     if (Object.keys(errors).length) return;
     savingRef.current = true;
     setSaving(true);
+    setUploadProgress(0);
+    setReceiptError("");
     try {
-      const saved = correctingId ? await resubmitExpense(correctingId, entry) : await submitExpense(entry);
+      const keepRefs: ExpenseReceiptKeepRef[] = keptReceipts.map(({ id, kind }) => ({ id, kind }));
+      const onProgress = (value: number) => setUploadProgress(value);
+      const saved = correctingId
+        ? await resubmitExpense(correctingId, entry, selectedFiles, keepRefs, onProgress)
+        : await submitExpense(entry, selectedFiles, onProgress);
       setEntry(blankEntry());
+      setSelectedFiles([]);
+      setKeptReceipts([]);
       setFieldErrors({});
       setCorrectingId(null);
+      setReceiptError("");
       const wasCorrection = correctingId !== null;
       await showResultDialog({
         icon: "success", title: "Success",
@@ -147,7 +224,7 @@ export default function MyExpenses({ managementOnly = false }: { managementOnly?
         afterConfirm: async () => { setView("mine"); await refresh(); },
       });
     } catch (cause) {
-      await showResultDialog({ icon: "error", title: correctingId ? "Resubmission failed" : "Submission failed", message: errorText(cause, "Your entry was not saved. Check your connection and try again.") });
+      await showResultDialog({ icon: "error", title: correctingId ? "Resubmission failed" : "Submission failed", message: errorText(cause, "Your entry and selected receipts were not saved. Check your connection and try again.") });
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -205,7 +282,7 @@ export default function MyExpenses({ managementOnly = false }: { managementOnly?
     </div>
     {managementOnly && manager && claimsNeedingReviewerPermission.length > 0 && <aside role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><h2 className="font-semibold">Department Manager expense review is not enabled</h2><p className="mt-1">{claimsNeedingReviewerPermission.length} existing claim(s) are waiting for a Department Manager whose Review team expenses permission is off. Open <Link to="/employees" className="font-semibold underline">Employees</Link>, select the assigned Department Manager, and enable <strong>Review team expenses</strong> under Team permissions. The existing claims will then appear in My Team → Team Expenses without changing their saved status or reviewer.</p><p className="mt-1">{[...new Set(claimsNeedingReviewerPermission.map((row) => row.team_reviewer_name).filter(Boolean))].join(", ")}</p></aside>}
 
-    {!managementOnly && selectedView === "add" && <section className="max-w-4xl rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    {!managementOnly && <section className={`${selectedView === "add" ? "" : "hidden"} max-w-4xl rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5`} aria-hidden={selectedView !== "add"}>
       <h2 className="text-lg font-semibold text-slate-900">{correctingId ? "Correct and resubmit expense" : "Daily expense"}</h2>
       <form noValidate onSubmit={(event) => void submit(event)} className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="text-sm font-semibold">Date <span className="text-red-700" aria-hidden="true">*</span><input required aria-invalid={Boolean(fieldErrors.expenseDate)} aria-describedby={fieldErrors.expenseDate ? "expense-date-error" : undefined} type="date" max={businessDateISO()} disabled={saving || correctingId !== null} value={entry.expenseDate} onChange={(event) => updateEntry("expenseDate", event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3" />{fieldErrors.expenseDate && <span id="expense-date-error" className="mt-1 block text-xs font-medium text-red-700">{fieldErrors.expenseDate}</span>}</label>
@@ -215,7 +292,18 @@ export default function MyExpenses({ managementOnly = false }: { managementOnly?
         <label className="text-sm font-semibold">Other expense (₹) <span className="text-red-700" aria-hidden="true">*</span><input required aria-invalid={Boolean(fieldErrors.otherAmount)} aria-describedby={fieldErrors.otherAmount ? "expense-other-error" : "expense-other-help"} type="number" min="0" step="0.01" disabled={saving} value={entry.otherAmount} onChange={(event) => updateEntry("otherAmount", event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3" />{fieldErrors.otherAmount ? <span id="expense-other-error" className="mt-1 block text-xs font-medium text-red-700">{fieldErrors.otherAmount}</span> : <span id="expense-other-help" className="mt-1 block text-xs font-normal text-slate-500">Enter 0 if none.</span>}</label>
         {entry.otherAmount.trim() && Number.isFinite(Number(entry.otherAmount)) && Number(entry.otherAmount) > 0 && <label className="text-sm font-semibold sm:col-span-2">Other-expense explanation <span className="text-red-700" aria-hidden="true">*</span><input required maxLength={500} aria-invalid={Boolean(fieldErrors.otherExplanation)} aria-describedby={fieldErrors.otherExplanation ? "expense-explanation-error" : undefined} disabled={saving} value={entry.otherExplanation} onChange={(event) => updateEntry("otherExplanation", event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3" />{fieldErrors.otherExplanation && <span id="expense-explanation-error" className="mt-1 block text-xs font-medium text-red-700">{fieldErrors.otherExplanation}</span>}</label>}
         <p className="rounded-lg bg-slate-50 p-3 text-sm font-semibold sm:col-span-2">Total: {entry.fuelAmount.trim() && entry.otherAmount.trim() ? money(Number(entry.fuelAmount) + Number(entry.otherAmount)) : "Enter both amounts"} <span className="font-normal text-slate-500">(fuel + other only)</span></p>
-        <div className="flex flex-wrap gap-2 sm:col-span-2"><button disabled={saving} type="submit" className="min-h-11 rounded-lg bg-blue-700 px-5 font-semibold text-white disabled:cursor-wait disabled:opacity-60">{saving ? "Saving..." : correctingId ? "Resubmit Expense" : manager ? "Save Expense" : "Submit Expense"}</button>{correctingId !== null && <button type="button" disabled={saving} onClick={() => { setCorrectingId(null); setEntry(blankEntry()); setFieldErrors({}); }} className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold">Cancel Correction</button>}</div>
+        <section className="space-y-2 rounded-lg border border-slate-200 p-3 sm:col-span-2" aria-label="Optional receipt images">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold text-slate-800">Receipt images <span className="font-normal text-slate-500">{keptReceipts.length + selectedFiles.length}/3 · optional</span></h3><div className="flex gap-2"><button type="button" disabled={saving || selectingReceipts || keptReceipts.length + selectedFiles.length >= 3} onClick={() => deviceFilesRef.current?.click()} className="min-h-9 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">Choose images</button><button type="button" disabled={saving || selectingReceipts || keptReceipts.length + selectedFiles.length >= 3} onClick={() => cameraFileRef.current?.click()} className="min-h-9 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50">Take photo</button></div></div>
+          <input ref={deviceFilesRef} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" multiple disabled={saving || selectingReceipts} onChange={(event) => void selectReceiptFiles(event)} className="sr-only" aria-label="Choose receipt images from device" />
+          <input ref={cameraFileRef} type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" capture="environment" disabled={saving || selectingReceipts} onChange={(event) => void selectReceiptFiles(event)} className="sr-only" aria-label="Take a receipt photo with the camera" />
+          <p className="text-xs text-slate-500">JPEG, JPG, PNG, or WebP · up to 5 MB each. Images upload only when you submit.</p>
+          {selectingReceipts && <p role="status" className="text-xs text-slate-600">Checking selected images…</p>}
+          {keptReceipts.length > 0 && <div><p className="text-xs font-medium text-slate-600">Existing receipts kept for this corrected submission:</p><ExpenseReceiptGallery receipts={keptReceipts} title="Selected existing receipts" onRemove={selectingReceipts ? undefined : removeKeptReceipt} /></div>}
+          {selectedFiles.length > 0 && <div className="flex flex-wrap gap-2">{selectedFiles.map((file, index) => <ExpenseReceiptDraft key={`${file.name}-${file.size}-${file.lastModified}-${index}`} file={file} selected onRemove={() => setSelectedFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))} disabled={saving || selectingReceipts} />)}</div>}
+          {receiptError && <p role="alert" className="text-sm text-red-700">{receiptError}</p>}
+          {saving && <div role="status" aria-live="polite"><div className="flex justify-between text-xs text-slate-600"><span>{selectedFiles.length ? "Uploading receipt images" : "Saving expense"}</span><span>{uploadProgress}%</span></div><progress className="mt-1 h-2 w-full accent-blue-700" max={100} value={uploadProgress} aria-label="Expense submission progress" /></div>}
+        </section>
+        <div className="flex flex-wrap gap-2 sm:col-span-2"><button disabled={saving || correctionLoading} type="submit" className="min-h-11 rounded-lg bg-blue-700 px-5 font-semibold text-white disabled:cursor-wait disabled:opacity-60">{saving ? "Submitting..." : correctionLoading ? "Loading correction..." : correctingId ? "Resubmit Expense" : manager ? "Save Expense" : "Submit Expense"}</button>{correctingId !== null && <button type="button" disabled={saving} onClick={() => { setCorrectingId(null); setEntry(blankEntry()); setKeptReceipts([]); setSelectedFiles([]); setReceiptError(""); setFieldErrors({}); }} className="min-h-11 rounded-lg border border-slate-300 px-4 font-semibold">Cancel Correction</button>}</div>
       </form>
     </section>}
 

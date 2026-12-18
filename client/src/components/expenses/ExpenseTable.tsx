@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flexRender, getCoreRowModel, getFilteredRowModel, getPaginationRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";
+import { Paperclip } from "lucide-react";
 import TableScroll from "../ui/TableScroll";
 import TablePagination from "../ui/TablePagination";
 import ExportExcelButton from "../ui/ExportExcelButton";
@@ -85,6 +86,7 @@ export default function ExpenseTable({ rows, scope, tab, loading = false, emptyT
     { accessorKey: "total_amount", header: "Total", cell: ({ getValue }) => <strong>{amount(getValue() as string | number)}</strong>, sortingFn: (a, b, id) => Number(a.getValue(id) || 0) - Number(b.getValue(id) || 0) },
     { accessorKey: "status", header: "Status", cell: ({ getValue }) => <span className="inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-900">{expenseStatusLabel(String(getValue()))}</span> },
     { accessorKey: "submitted_at", header: "Submitted At", cell: ({ getValue }) => formatBusinessTimestamp(String(getValue() || "")) },
+    { id: "receipts", header: "Receipts", enableSorting: false, cell: ({ row }) => Number(row.original.receipt_count || 0) > 0 ? <button type="button" aria-label={`View ${row.original.receipt_count} receipt${row.original.receipt_count === 1 ? "" : "s"}`} onClick={(event) => { event.stopPropagation(); onDetails(row.original); }} onMouseDown={(event) => event.stopPropagation()} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Paperclip aria-hidden="true" className="h-3.5 w-3.5" /><span>{row.original.receipt_count}</span></button> : <span className="text-slate-400">—</span> },
     { id: "actions", header: "Actions", enableSorting: false, cell: ({ row }) => {
       const entry = row.original;
       const reason = returnReasons[entry.id] || "";
